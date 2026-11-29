@@ -55,6 +55,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flight  # noqa: E402
+from run_fuzz import ROC_STAR_RELEASE  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BENCH = ROOT / "bench"
@@ -812,7 +813,7 @@ def updated_baseline(baseline: dict, measured: dict[str, dict], cases: list[Case
                  "roc_alloc plus roc_realloc calls made by one operation, measured with roc-star "
                  "Star.measure! in a `roc build --fuzz --opt=speed` binary.",
         "compiler": {"version": versions.get("roc", "unknown"), "build": "roc build --fuzz --opt=speed bench/roc/alloc.roc",
-                     "roc_star": "local"},
+                     "roc_star": ROC_STAR_RELEASE},
         "generator": {"fonttools": versions.get("fonttools_generator") or baseline.get("generator", {}).get("fonttools")},
         "cases": new_cases,
     }

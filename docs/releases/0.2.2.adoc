@@ -1,0 +1,22 @@
+= roc-font 0.2.2
+
+Reading fonts with glyph substitutions uses less memory. The reader keeps
+smaller coverage and class records and appends each consecutive glyph
+range once. This reduces allocation traffic on ligature-heavy fonts
+while preserving the public API and shaping results.
+
+== Use this release
+
+[source,roc]
+----
+app [main!] {
+	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	font: "{package-url}",
+}
+
+import font.Font
+----
+
+The release includes the package bundle, examples, API reference and PDF
+manual. The Compilers section records the nightly used to build and test
+them.
