@@ -882,8 +882,9 @@ cost is the kind of problem these isolate early.
 A differential target shapes fuzzed text on corpus
 fonts and compares with recorded HarfBuzz output. Every crash is distilled
 into a permanent `## fuzz regression:` expect. The smoke run (fixed seed,
-seeds-only corpus) is deterministic and part of `scripts/check.roc`; the
-roc-star platform is named by a path into the sibling checkout until it is released (`run_fuzz.py`).
+seeds-only corpus) is deterministic and part of `scripts/check.roc`.
+`scripts/run_fuzz.py` checks that every suite declares the pinned roc-star
+release URL and records the release version and archive digest in reports.
 Details are in `docs/fuzzing.adoc`.
 
 [#performance]
