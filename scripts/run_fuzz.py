@@ -61,36 +61,10 @@ VARIATION_SUITE = FUZZ_ROOT / "variation_suite.roc"
 TMP_ROOT = Path(os.environ.get("ROC_FONT_TMPDIR", ROOT / ".roc-font-tmp")).resolve()
 WORK_ROOT = TMP_ROOT / "fuzz"
 
-# The roc-star platform every target must declare. roc-star has no release
-# yet, so every app names the sibling checkout `../roc-fuzz` (the platform's
-# working copy keeps its old directory name) by a path relative to the app,
-# and the platform identity a report records is a digest of that checkout's
-# platform directory, host libraries included. Pin the release URL and its
-# archive digest here, and in every app header, once roc-star is released.
-ROC_STAR_RELEASE = "local"
-ROC_STAR_DIR = (ROOT.parent / "roc-fuzz" / "platform").resolve()
-_platform_digest = ""
-
-
-def platform_source(app: Path) -> str:
-    """The platform path an app at `app` must declare: the sibling checkout's
-    main.roc, relative to the app's directory."""
-    return os.path.relpath(ROOT.parent / "roc-fuzz" / "platform" / "main.roc", app.parent)
-
-
-def platform_sha256() -> str:
-    """A digest of the local roc-star platform directory, standing in for a
-    release archive's digest in run provenance."""
-    global _platform_digest
-    if not _platform_digest:
-        if not (ROC_STAR_DIR / "main.roc").is_file():
-            raise ValueError(f"roc-star platform checkout not found at {ROC_STAR_DIR}")
-        digest = hashlib.sha256()
-        for path in sorted(item for item in ROC_STAR_DIR.rglob("*") if item.is_file() and item.name != ".DS_Store"):
-            digest.update(path.relative_to(ROC_STAR_DIR).as_posix().encode() + b"\0")
-            digest.update(path.read_bytes())
-        _platform_digest = digest.hexdigest()
-    return _platform_digest
+# The published roc-star bundle every suite and workload must declare.
+ROC_STAR_RELEASE = "0.9.0-rc1"
+ROC_STAR_URL = "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst"
+ROC_STAR_SHA256 = "b14963b02642ba07638876f10a590c19f0a758dac93528ecb72a9773dbba63a6"
 
 
 PLATFORM_RE = re.compile(r'platform\s+"([^"]+)"')
@@ -409,8 +383,7 @@ def resolve_targets(requested: Sequence[str]) -> list[str]:
 
 
 def check_pin(quiet: bool = False) -> list[str]:
-    """Problems with the roc-star binding: an app declaring another platform,
-    or no platform checkout where the apps expect it."""
+    """Report apps that do not declare the pinned roc-star bundle."""
     problems: list[str] = []
     suites = dict.fromkeys(config.suite for config in TARGETS.values())
     sources = [SPEC_APP, ROOT / "bench" / "roc" / "alloc.roc", ROOT / "bench" / "roc" / "workloads.roc", *suites]
@@ -419,13 +392,10 @@ def check_pin(quiet: bool = False) -> list[str]:
             problems.append(f"missing {display(source)}")
             continue
         declared = PLATFORM_RE.findall(source.read_text(encoding="utf-8"))
-        expected = platform_source(source)
-        if declared != [expected]:
-            problems.append(f"{display(source)} declares platform {declared or 'none'}, expected {expected}")
-    if not (ROC_STAR_DIR / "main.roc").is_file():
-        problems.append(f"roc-star platform checkout not found at {ROC_STAR_DIR}")
-    elif not quiet:
-        print(f"roc-star ({ROC_STAR_RELEASE}): {ROC_STAR_DIR}, digest {platform_sha256()}")
+        if declared != [ROC_STAR_URL]:
+            problems.append(f"{display(source)} declares platform {declared or 'none'}, expected {ROC_STAR_URL}")
+    if not quiet and not problems:
+        print(f"roc-star {ROC_STAR_RELEASE}: {ROC_STAR_URL}, SHA-256 {ROC_STAR_SHA256}")
     return problems
 
 
@@ -631,7 +601,7 @@ def run_target(name: str, mode: str, args: argparse.Namespace) -> dict[str, obje
         f"--source-revision={git_revision()}",
         f"--roc-version={command_output([args.roc, 'version'])}",
         f"--platform-release={ROC_STAR_RELEASE}",
-        f"--platform-sha256={platform_sha256()}",
+        f"--platform-sha256={ROC_STAR_SHA256}",
     ]
     if mode == "smoke":
         command += [f"--runs={args.runs or config.smoke_runs}", f"--seed={args.seed}"]
@@ -719,7 +689,7 @@ def spec_smoke(args: argparse.Namespace) -> int:
     provenance = [f"--source-revision={git_revision()}",
                   f"--roc-version={command_output([args.roc, 'version'])}",
                   f"--platform-release={ROC_STAR_RELEASE}",
-                  f"--platform-sha256={platform_sha256()}"]
+                  f"--platform-sha256={ROC_STAR_SHA256}"]
     status = 0
     for name in inventory.stdout.splitlines():
         report_dir = WORK_ROOT / "runs" / "spec" / name
@@ -851,7 +821,7 @@ def make_parser() -> argparse.ArgumentParser:
     add_build_options(minimize)
 
     sub.add_parser("list", help="list targets, their sources and contracts")
-    sub.add_parser("check-pin", help="verify every target declares the local roc-star platform")
+    sub.add_parser("check-pin", help="verify every target declares the pinned roc-star release")
     return parser
 
 
@@ -874,7 +844,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             for problem in problems:
                 print(f"error: {problem}", file=sys.stderr)
             if not problems:
-                print(f"roc-star binding ok: {ROC_STAR_DIR}")
+                print("roc-star pin ok")
             return 1 if problems else 0
     except ValueError as problem:
         parser.error(str(problem))

@@ -521,7 +521,7 @@ live in a separate test-only package, `tests/support/` (module
 app [target] {
 	build: "../tests/support/main.roc",
 	font: "../package/main.roc",
-	star: platform "../../roc-fuzz/platform/main.roc",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
 }
 
 import star.Star
@@ -561,7 +561,7 @@ python3 scripts/run_fuzz.py smoke font-cmap font-var  # some targets
 python3 scripts/run_fuzz.py smoke font-shape --runs=20000
 python3 scripts/run_fuzz.py campaign --seconds=600 # each target, persistent corpus
 python3 scripts/run_fuzz.py nightly                # 1800 s per target
-python3 scripts/run_fuzz.py check-pin              # targets use the local roc-star platform
+python3 scripts/run_fuzz.py check-pin              # verify the roc-star release pin
 ----
 
 `smoke` starts each target from a fresh corpus holding only the seeds,
@@ -591,15 +591,11 @@ runs/spec/<target>/       native reports for spec model targets
 crashes/<target>/<sha256> harvested failure inputs
 ----
 
-roc-star has no release yet, so every suite app, the spec app and the
-benchmark apps name its platform by a path into a sibling checkout,
-`../roc-fuzz` beside this repository (the platform's repository keeps its
-old directory name). `scripts/flight.py` gives the check mirror the same
-sibling. `check-pin` (and every run) verifies that each app declares that
-path, and runs record a digest of the checkout's `platform/` directory as
-the platform identity. Once roc-star is released, change every app header
-to the release URL and record its version and digest in
-`scripts/run_fuzz.py` together.
+The fuzz suites, spec app and benchmarks use the published roc-star
+0.9.0-rc1 bundle. `check-pin` verifies every app declares the same release
+URL. Run reports record the release version and archive SHA-256 from
+`scripts/run_fuzz.py`. Update the app headers, version and digest together
+when changing the pin.
 
 == Seeds and corpus
 

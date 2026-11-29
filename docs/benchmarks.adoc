@@ -341,8 +341,9 @@ freeing that font stays outside the measurement. The generated fonts are
 read strictly: past 512 copies their layout tables outgrow 16-bit offsets,
 and lenient reading would drop them without saying so.
 
-`bench` works only on Apple Silicon macOS for now, so the workloads are not
-run by `scripts/check.roc`, which only type-checks the app.
+`bench` runs on Apple Silicon macOS and Linux x86-64. Linux reports
+instructions and cycles when the kernel allows access to performance
+counters. `scripts/check.roc` type-checks the app.
 
 == Add a benchmark
 

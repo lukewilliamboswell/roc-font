@@ -1,7 +1,7 @@
 app [target] {
 	build: "../../tests/support/main.roc",
 	font: "../../package/main.roc",
-	star: platform "../../../roc-fuzz/platform/main.roc",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
 }
 
 # roc-star workloads: how the cost of reading, planning, mapping and shaping
@@ -115,7 +115,7 @@ checksum = |run| {
 reading : List(U8), Str -> Target
 reading = |choices, name| Bench.workload({
 	name,
-	sizes: copy_counts,
+	cases: copy_counts,
 	setup: |copies| FontBuild.scaled(choices, copies),
 	run: |bytes| { font: read(bytes), bytes },
 })
@@ -136,13 +136,13 @@ target = Star.suite([
 	reading(ligatures, "read a font with n ligatures"),
 	Bench.workload({
 		name: "plan a font with n items of every kind",
-		sizes: copy_counts,
+		cases: copy_counts,
 		setup: |copies| read(FontBuild.scaled(every_kind, copies)),
 		run: |font| { plan: Font.plan(font, Font.ShapeOptions.{}), font },
 	}),
 	Bench.workload({
 		name: "shape 64 characters with a font of n items of every kind",
-		sizes: copy_counts,
+		cases: copy_counts,
 		setup: |copies| {
 			font = read(FontBuild.scaled(every_kind, copies))
 			{ font, plan: Font.plan(font, Font.ShapeOptions.{}), scalars: Font.code_points(font).take_first(64).map_with_index(|scalar, offset| { scalar, offset }) }
@@ -151,7 +151,7 @@ target = Star.suite([
 	}),
 	Bench.workload({
 		name: "list the code points of a font with n map entries",
-		sizes: copy_counts,
+		cases: copy_counts,
 		setup: |copies| read(FontBuild.scaled([0], copies)),
 		run: |font| { code_points: Font.code_points(font), font },
 	}),
@@ -159,13 +159,13 @@ target = Star.suite([
 	# bytes of text.
 	Bench.workload({
 		name: "look up n characters",
-		sizes,
+		cases: sizes,
 		setup: |n| mapped(Font.sans, n),
 		run: |code_points| code_points.fold(0.U64, |sum, cp| sum + (Font.glyph(Font.sans, cp) ?? 0).to_u64()),
 	}),
 	Bench.workload({
 		name: "measure the outline extents of n glyphs",
-		sizes,
+		cases: sizes,
 		setup: |n| glyph_ids(Font.sans, n),
 		run: |glyphs| glyphs.fold(
 			0.I64,
@@ -177,19 +177,19 @@ target = Star.suite([
 	}),
 	Bench.workload({
 		name: "shape n bytes of text with a plan",
-		sizes,
+		cases: sizes,
 		setup: |n| { plan: Font.plan(Font.sans, Font.ShapeOptions.{}), text: text(n) },
 		run: |input| checksum(Font.shape_planned(Font.sans, input.plan, input.text)),
 	}),
 	Bench.workload({
 		name: "measure the width of n bytes of text",
-		sizes,
+		cases: sizes,
 		setup: |n| text(n),
 		run: |line| Font.width(Font.sans, line),
 	}),
 	Bench.workload({
 		name: "shape n labels, planning each",
-		sizes: [16, 32, 64, 128, 256],
+		cases: [16, 32, 64, 128, 256],
 		setup: |n| labels(n),
 		run: |all| all.fold(0.U64, |sum, label| sum.plus_wrap(checksum(Font.shape(Font.sans, label, Font.ShapeOptions.{})))),
 	}),
