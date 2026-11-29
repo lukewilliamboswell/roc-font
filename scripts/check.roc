@@ -166,5 +166,5 @@ adapter! = |script, args, ctx| {
 consumer_apps! : Path => Try(List(Str), _)
 consumer_apps! = |directory| {
 	fuzz = directory.join("fuzz").list!()?
-	Ok(["tests/api/main.roc", "tools/driver/main.roc", "bench/roc/font.roc", "bench/roc/alloc.roc", "fuzz/spec/main.roc"].concat(fuzz.keep_if(|p| p.display().ends_with(".roc")).map(|p| "fuzz/${p.filename().map_ok(Path.display) ?? ""}")))
+	Ok(["tests/api/main.roc", "tools/driver/main.roc", "bench/roc/font.roc", "bench/roc/alloc.roc", "bench/roc/workloads.roc", "fuzz/spec/main.roc"].concat(fuzz.keep_if(|p| p.display().ends_with(".roc")).map(|p| "fuzz/${p.filename().map_ok(Path.display) ?? ""}")))
 }

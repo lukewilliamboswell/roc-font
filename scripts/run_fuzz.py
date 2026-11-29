@@ -413,7 +413,7 @@ def check_pin(quiet: bool = False) -> list[str]:
     or no platform checkout where the apps expect it."""
     problems: list[str] = []
     suites = dict.fromkeys(config.suite for config in TARGETS.values())
-    sources = [SPEC_APP, ROOT / "bench" / "roc" / "alloc.roc", *suites]
+    sources = [SPEC_APP, ROOT / "bench" / "roc" / "alloc.roc", ROOT / "bench" / "roc" / "workloads.roc", *suites]
     for source in sources:
         if not source.is_file():
             problems.append(f"missing {display(source)}")
