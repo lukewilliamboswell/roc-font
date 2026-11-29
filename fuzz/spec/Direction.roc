@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 Direction := [].{
 	check : {} -> Bool
@@ -113,7 +113,7 @@ machine = |{}| {
 	face = font_with_mirrors({})
 	{
 		init: Unchosen,
-		actions: |state| match state {
+		enabled: |state| match state {
 			Unchosen => [Choose(LatinDefault), Choose(LatinRtl), Choose(ThaanaDefault), Choose(ThaanaLtr), Choose(LatinRtlOffInitial), Choose(LatinLtrRtlmExplicit)]
 			Text({ scenario: _, atoms }) => if (atoms.len() < 3) [Append(Open), Append(Angle), Append(Integral)] else []
 		},

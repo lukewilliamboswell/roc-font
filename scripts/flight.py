@@ -77,8 +77,10 @@ SENTINEL = (
 # or session state. Of package/ it keeps only data files (the default fonts
 # and licences, which conformance cases read as plain files); every .roc
 # file is left out and main.roc becomes the sentinel.
-MIRROR_SKIP = {".git", ".claude", ".blueprint", ".docs-out", ".roc-fuzz", ".roc-font-tmp", "dist",
+MIRROR_SKIP = {".git", ".claude", ".blueprint", ".docs-out", ".roc-fuzz", ".roc-star", ".roc-font-tmp", "dist",
                "generated-docs", "__pycache__"}
+# The sibling checkout holding the roc-star platform until it is released.
+PLATFORM_SIBLING = "roc-fuzz"
 
 
 def replace_dep(url: str) -> list[str]:
@@ -221,6 +223,13 @@ def make_mirror(dest: Path, root: Path = ROOT) -> Path:
                 shutil.copy2(path, target / name)
     (dest / "package").mkdir(exist_ok=True)
     (dest / "package" / "main.roc").write_text(SENTINEL, encoding="utf-8")
+    # The fuzz targets and workloads name the unreleased roc-star platform by
+    # a path into the sibling checkout `../roc-fuzz`; give the mirror the same
+    # sibling so those paths resolve there too.
+    platform = (root.parent / PLATFORM_SIBLING).resolve()
+    sibling = dest.parent / PLATFORM_SIBLING
+    if platform.is_dir() and not (sibling.exists() or sibling.is_symlink()):
+        os.symlink(platform, sibling)
     return dest
 
 

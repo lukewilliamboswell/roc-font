@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # The same prepared face can be moved without rereading its tables.
 # At plan time the two FeatureVariations tables choose their lookups.
@@ -93,7 +93,7 @@ machine = |_| {
 	font = Font.from_bytes(fixture, Font.ReadOptions.{ strict: True }) ?? crash "plan location fixture was rejected"
 	{
 		init: { live: Default, planned: Default, font, plan: Font.plan(font, Font.ShapeOptions.{}) },
-		actions: |_| [At(Default), At(Half), At(Peak), Replan, Reuse],
+		enabled: |_| [At(Default), At(Half), At(Peak), Replan, Reuse],
 		step: |world, action| match action {
 			At(location) => { ..world, live: location, font: move(world.font, location) }
 			Replan => { ..world, planned: world.live, plan: Font.plan(world.font, Font.ShapeOptions.{}) }
@@ -102,8 +102,8 @@ machine = |_| {
 		rules: [
 			Model.always("live metrics and device values use the captured layout", agrees),
 			Model.sometimes("a half-location plan selects GSUB without alternate GPOS", |world| world.planned == Half and world.live == Peak),
-			Model.sometimes_step("returning to default keeps the peak plan", |{ before, action, after }| before.live == Peak and before.planned == Peak and action == At(Default) and after.planned == Peak),
-			Model.sometimes_step("replanning after a move replaces both lookup choices", |{ before, action, after }| before.planned == Default and before.live == Peak and action == Replan and after.planned == Peak),
+			Model.step_sometimes("returning to default keeps the peak plan", |{ before, event, after }| before.live == Peak and before.planned == Peak and event == At(Default) and after.planned == Peak),
+			Model.step_sometimes("replanning after a move replaces both lookup choices", |{ before, event, after }| before.planned == Default and before.live == Peak and event == Replan and after.planned == Peak),
 		],
 	}
 }

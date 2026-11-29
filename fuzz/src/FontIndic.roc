@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Fuzz
+import star.Fuzz
 
 ## The input is UTF-8 text, a 0xFF separator, and optionally a font.
 ## The runner supplies the pinned Noto Sans Devanagari when the corpus is

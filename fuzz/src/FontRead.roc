@@ -1,4 +1,5 @@
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import font.Font
 import build.FontBuild
 import "../../tests/fonts/Inter-Regular-metrics.ttf" as inter_file : List(U8)
@@ -43,9 +44,9 @@ test! = |bytes| {
 	}
 	small = FontBuild.scaled(bytes, 2)
 	large = FontBuild.scaled(bytes, 16)
-	small_cost = Fuzz.measure!("small-cost", || Font.from_bytes(small, Font.ReadOptions.{}))
-	large_cost = Fuzz.measure!("large-cost", || Font.from_bytes(large, Font.ReadOptions.{}))
-	Fuzz.expect_no_leaks!(|| Font.from_bytes(large, Font.ReadOptions.{}))
+	small_cost = Star.measure!("small-cost", || Font.from_bytes(small, Font.ReadOptions.{}))
+	large_cost = Star.measure!("large-cost", || Font.from_bytes(large, Font.ReadOptions.{}))
+	Star.expect_no_leaks!(|| Font.from_bytes(large, Font.ReadOptions.{}))
 	if (large_cost.stats.allocs + large_cost.stats.reallocs) > 10 * (small_cost.stats.allocs + small_cost.stats.reallocs) + 256 {
 		crash "reading a font 8 times larger took ${(large_cost.stats.allocs + large_cost.stats.reallocs).to_str()} allocations, against ${(small_cost.stats.allocs + small_cost.stats.reallocs).to_str()}"
 	}

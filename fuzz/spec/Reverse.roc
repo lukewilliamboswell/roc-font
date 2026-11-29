@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 Reverse := [].{
 	check : {} -> Bool
@@ -78,7 +78,7 @@ machine = |max_letters| {
 	extended = font_with_reverse(True)
 	{
 		init: Unchosen,
-		actions: |state| match state {
+		enabled: |state| match state {
 			Unchosen => [Choose(Full), Choose(TwoCandidates), Choose(FirstCandidate)]
 			Text({ scope: _, bytes }) => if (bytes.len() < max_letters) [Append('A'), Append('B'), Append('D')] else []
 		},

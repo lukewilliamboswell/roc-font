@@ -1,7 +1,8 @@
 import build.FontBuild
 import font.Font
-import fuzz.Fuzz
-import fuzz.Model
+import star.Fuzz
+import star.Star
+import star.Model
 import "../../tests/fonts/thai/NotoSansThai-Regular.ttf" as thai_bytes : List(U8)
 
 # HarfBuzz 14.6.0's Thai preprocessing supplies a movable NIKHAHIT only
@@ -145,7 +146,7 @@ machine = |max_tokens| {
 	}
 	{
 		init: Unchosen,
-		actions: |state| match state {
+		enabled: |state| match state {
 			Unchosen => [Choose(False), Choose(True)]
 			Text(t) => if (t.tokens.len() < max_tokens) tokens.map(|token| Append(token)) else []
 		},
@@ -184,15 +185,15 @@ growth! = |bytes| {
 		measured = match pattern {
 			0 => {
 				scalars = List.repeat({ scalar: 0x0E33, offset: 0 }, size)
-				Fuzz.measure!("repeated-cluster", || Font.shape_scalars(face, plan, scalars))
+				Star.measure!("repeated-cluster", || Font.shape_scalars(face, plan, scalars))
 			}
 			1 => {
 				text = "ด".concat(Str.repeat("๋", size)).concat("ำ")
-				Fuzz.measure!("above-base-span", || Font.shape_planned(face, plan, text))
+				Star.measure!("above-base-span", || Font.shape_planned(face, plan, text))
 			}
 			_ => {
 				text = Str.repeat("น้ำฝน อำเภอเมืองเชียงใหม่ ", size)
-				Fuzz.measure!("thai-text", || Font.shape_planned(face, plan, text))
+				Star.measure!("thai-text", || Font.shape_planned(face, plan, text))
 			}
 		}
 		stats = measured.stats

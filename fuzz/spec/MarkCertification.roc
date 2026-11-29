@@ -1,7 +1,7 @@
 import build.FontBuild
 import build.MarkBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # A mark lookup tries its subtables in order. Its input coverage, and the
 # feature mask at that input, govern attachment independently of GDEF.
@@ -134,7 +134,7 @@ machine = |_| {
 	ranges = fixture(Ranges)
 	{
 		init: Unchosen,
-		actions: |state| match state {
+		enabled: |state| match state {
 			Unchosen => [Read(Glyphs), Read(Ranges)]
 			Shaping(s) => {
 				edits = [Move(Default), Move(MixedFirst), Move(OnlyMarks), Mask(True), Mask(False)]
@@ -174,7 +174,7 @@ machine = |_| {
 			Model.sometimes("the first subtable wins for shared input at an alternate location", |s| key(s) == Shaping({ encoding: Glyphs, location: MixedFirst, cut: False, text: [Shared] })),
 			Model.sometimes("a real mark and nonmark both reach a mixed lookup", |s| key(s) == Shaping({ encoding: Ranges, location: Default, cut: False, text: [Mark, Nonmark] })),
 			Model.sometimes("mask disables only the first attachment", |s| key(s) == Shaping({ encoding: Ranges, location: Default, cut: True, text: [Nonmark, Nonmark] })),
-			Model.sometimes_step("returning from a marks-only location restores mixed coverage", |{ before, after, action: _ }| key(before) == Shaping({ encoding: Ranges, location: OnlyMarks, cut: False, text: [Nonmark] }) and key(after) == Shaping({ encoding: Ranges, location: Default, cut: False, text: [Nonmark] })),
+			Model.step_sometimes("returning from a marks-only location restores mixed coverage", |{ before, after, event: _ }| key(before) == Shaping({ encoding: Ranges, location: OnlyMarks, cut: False, text: [Nonmark] }) and key(after) == Shaping({ encoding: Ranges, location: Default, cut: False, text: [Nonmark] })),
 		],
 	}
 }

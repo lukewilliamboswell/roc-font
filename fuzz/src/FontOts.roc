@@ -1,4 +1,5 @@
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import font.Font
 import build.FontBuild
 
@@ -44,9 +45,9 @@ test! = |bytes| {
 	check_damaged!(large, tag)
 	small_file = FontBuild.file(small_clean)
 	large_file = FontBuild.file(large)
-	small_read = Fuzz.measure!("small-read", || Font.from_bytes(small_file, Font.ReadOptions.{}))
-	large_read = Fuzz.measure!("large-read", || Font.from_bytes(large_file, Font.ReadOptions.{}))
-	Fuzz.expect_no_leaks!(|| Font.from_bytes(large_file, Font.ReadOptions.{}))
+	small_read = Star.measure!("small-read", || Font.from_bytes(small_file, Font.ReadOptions.{}))
+	large_read = Star.measure!("large-read", || Font.from_bytes(large_file, Font.ReadOptions.{}))
+	Star.expect_no_leaks!(|| Font.from_bytes(large_file, Font.ReadOptions.{}))
 	if (large_read.stats.allocs + large_read.stats.reallocs) > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
 		crash "reading a damaged font 8 times larger took ${(large_read.stats.allocs + large_read.stats.reallocs).to_str()} allocations, against ${(small_read.stats.allocs + small_read.stats.reallocs).to_str()} for the smaller font undamaged"
 	}

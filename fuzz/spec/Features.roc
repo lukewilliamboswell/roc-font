@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # OpenType 1.9.1 Layout Common Table Formats, "LangSys table", "Feature
 # table" and "Lookup List table": the language's required feature is used,
@@ -113,7 +113,7 @@ agrees = |ready| {
 machine : Model.Machine(World, Action)
 machine = {
 	init: Start,
-	actions: |world| match world {
+	enabled: |world| match world {
 		Start => [Read(False), Read(True)]
 		Ready(ready) if ready.requests.len() < 2 => requests.map(|r| Add(r))
 		_ => []
@@ -161,7 +161,7 @@ machine = {
 	],
 }
 
-goal : Str, (Ready -> Bool) -> Model.Rule(World, Action)
+goal : Str, (Ready -> Bool) -> Model.Rule(World, Action, Bool)
 goal = |name, reached| Model.sometimes(
 	name,
 	|world| match world {

@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # OpenType axis tags are case-sensitive. The registered axes ital and
 # slnt are independent, and ITAL is a distinct foundry-defined tag.
@@ -81,12 +81,12 @@ agrees = |world| {
 machine : {} -> Model.Machine(World, Choice)
 machine = |_| {
 	init: { font: fixture({}), choice: Default },
-	actions: |_| [Default, AllStyles, Italic, Custom, OverrideWidth, Limits],
+	enabled: |_| [Default, AllStyles, Italic, Custom, OverrideWidth, Limits],
 	step: |world, choice| { font: Font.at(world.font, settings(choice)), choice },
 	rules: [
 		Model.always("each requested tag selects its own coordinate and advance", agrees),
-		Model.sometimes_step("a lone italic setting resets omitted axes and ignores an unmatched tag", |{ before, after, action: _ }| before.choice == AllStyles and after.choice == Italic),
-		Model.sometimes_step("a lone custom setting then drops italic", |{ before, after, action: _ }| before.choice == Italic and after.choice == Custom),
-		Model.sometimes_step("the last explicit width wins after leaving the clamped endpoints", |{ before, after, action: _ }| before.choice == Limits and after.choice == OverrideWidth),
+		Model.step_sometimes("a lone italic setting resets omitted axes and ignores an unmatched tag", |{ before, after, event: _ }| before.choice == AllStyles and after.choice == Italic),
+		Model.step_sometimes("a lone custom setting then drops italic", |{ before, after, event: _ }| before.choice == Italic and after.choice == Custom),
+		Model.step_sometimes("the last explicit width wins after leaving the clamped endpoints", |{ before, after, event: _ }| before.choice == Limits and after.choice == OverrideWidth),
 	],
 }

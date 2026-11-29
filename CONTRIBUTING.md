@@ -153,8 +153,8 @@ comparisons use that latest compiler.
 | `tests/support/` | test-only font builders, never reached from `package/main.roc` |
 | `tests/fonts/`, `tests/cases/` | test fonts with their licences, conformance cases and fixtures |
 | `tests/oracle/records/` | recorded reference results that `roc test` and the review replay |
-| `fuzz/` | roc-fuzz targets, seeds and dictionaries |
-| `bench/` | benchmarks, the allocation baseline and comparison programs |
+| `fuzz/` | roc-star fuzz and model targets, seeds and dictionaries |
+| `bench/` | benchmarks, roc-star workloads, the allocation baseline and comparison programs |
 | `tools/` | the conformance driver, oracle tooling and default-font pins |
 | `scripts/` | the check, fuzz, benchmark and conformance entry points |
 | `docs/` | the manual |

@@ -1,7 +1,7 @@
 import build.FontBuild
 import build.MarkBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # OpenType GPOS anchor format 3. Each VariationIndex adjusts its own
 # anchor coordinate before the mark is moved from its pen to the base.
@@ -24,15 +24,15 @@ check_order = |order| {
 	machine : Model.Machine(World, Action)
 	machine = {
 		init: { font, place: Home, static_enabled: False },
-		actions: |_| [Move(Home), Move(HalfWeight), Move(HalfWidth), Move(BothHalf), Move(Peak), Toggle],
+		enabled: |_| [Move(Home), Move(HalfWeight), Move(HalfWidth), Move(BothHalf), Move(Peak), Toggle],
 		step: |world, action| match action {
 			Move(place) => { ..world, place, font: Font.at(world.font, variation(place)) }
 			Toggle => { ..world, static_enabled: !world.static_enabled }
 		},
 		rules: [
 			Model.always("the final writer moves the mark from its pen using its independently varied anchors", |world| agrees(order, world)),
-			Model.sometimes_step("moving from both half axes to one resets the omitted coordinate", |{ before, action, after: _ }| before.place == BothHalf and action == Move(HalfWeight)),
-			Model.sometimes_step("restoring defaults with both writers enabled resets anchor deltas", |{ before, action, after: _ }| before.static_enabled and before.place == Peak and action == Move(Home)),
+			Model.step_sometimes("moving from both half axes to one resets the omitted coordinate", |{ before, event, after: _ }| before.place == BothHalf and event == Move(HalfWeight)),
+			Model.step_sometimes("restoring defaults with both writers enabled resets anchor deltas", |{ before, event, after: _ }| before.static_enabled and before.place == Peak and event == Move(Home)),
 		],
 	}
 	result = Model.explore(machine, { depth: 3, key: |world| (world.place, world.static_enabled), verify: EveryStep })

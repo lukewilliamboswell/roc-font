@@ -1,7 +1,7 @@
 import build.FontBuild
 import build.MarkBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # OpenType 1.9.1 GPOS types 4 and 6. The mark chooses a class. With
 # the selected anchor, its position in absolute pen coordinates is the
@@ -126,7 +126,7 @@ machine = |_| {
 	right = fixture(True)
 	{
 		init: Start,
-		actions: |state| match state {
+		enabled: |state| match state {
 			Start => [False, True].join_map(|rtl| [A, B].map(|base| Begin({ rtl, base })))
 			Text(t) => if (t.marks.len() < 4) [Top, Stack, Skipped].map(|m| Add(m)) else []
 		},

@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # OpenType 1.9.1, avar version 1 and coordinate normalization.
 # https://learn.microsoft.com/en-us/typography/opentype/spec/avar
@@ -85,12 +85,12 @@ agrees = |world| {
 machine : Model.Machine(World, Position)
 machine = {
 	init: { font: fixture, position: BrowserDefault },
-	actions: |_| [BrowserDefault, FontDefault, BothBent, WeightOnly, OpticalOnly, Knots, Limits],
+	enabled: |_| [BrowserDefault, FontDefault, BothBent, WeightOnly, OpticalOnly, Knots, Limits],
 	step: |world, position| { font: Font.at(world.font, settings(position)), position },
 	rules: [
 		Model.always("each axis map supplies its own signed advance contribution", agrees),
-		Model.sometimes_step("omitting optical size restores the font's declared optical size", |{ before, action, after: _ }| before.position == BothBent and action == WeightOnly),
-		Model.sometimes_step("omitting weight restores CSS Regular on a font with a different declared weight", |{ before, action, after: _ }| before.position == BothBent and action == OpticalOnly),
-		Model.sometimes_step("a move from the clamped limits can select the font's own default design", |{ before, action, after: _ }| before.position == Limits and action == FontDefault),
+		Model.step_sometimes("omitting optical size restores the font's declared optical size", |{ before, event, after: _ }| before.position == BothBent and event == WeightOnly),
+		Model.step_sometimes("omitting weight restores CSS Regular on a font with a different declared weight", |{ before, event, after: _ }| before.position == BothBent and event == OpticalOnly),
+		Model.step_sometimes("a move from the clamped limits can select the font's own default design", |{ before, event, after: _ }| before.position == Limits and event == FontDefault),
 	],
 }

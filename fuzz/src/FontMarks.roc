@@ -1,6 +1,7 @@
 import build.FontBuild
 import font.Font
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import MarkFixture
 import "../../tests/fonts/mark-attachment/DavidLibre-Regular.ttf" as david : List(U8)
 
@@ -35,17 +36,17 @@ test! = |bytes| {
 		text = Str.join_with(List.repeat(piece, repeats), "")
 		small = MarkFixture.bytes(kind, extended, x, y, 16, Valid)
 		large = MarkFixture.bytes(kind, extended, x, y, 128, Valid)
-		small_read = Fuzz.measure!("small-read", || read(small))
-		large_read = Fuzz.measure!("large-read", || read(large))
+		small_read = Star.measure!("small-read", || read(small))
+		large_read = Star.measure!("large-read", || read(large))
 		if large_read.stats.allocs + large_read.stats.reallocs > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 64 {
 			crash "eight times the mark anchors exceeded linear reading allocations"
 		}
 		options = Font.ShapeOptions.{ script: "Latn", clusters: Characters }
 		small_plan = Font.plan(small_read.value, options)
 		large_plan = Font.plan(large_read.value, options)
-		small_shape = Fuzz.measure!("small-shape", || Font.shape_planned(small_read.value, small_plan, text))
-		large_shape = Fuzz.measure!("large-shape", || Font.shape_planned(large_read.value, large_plan, text))
-		Fuzz.expect_no_leaks!(|| Font.shape_planned(large_read.value, large_plan, text))
+		small_shape = Star.measure!("small-shape", || Font.shape_planned(small_read.value, small_plan, text))
+		large_shape = Star.measure!("large-shape", || Font.shape_planned(large_read.value, large_plan, text))
+		Star.expect_no_leaks!(|| Font.shape_planned(large_read.value, large_plan, text))
 		if large_shape.stats.allocs + large_shape.stats.reallocs > small_shape.stats.allocs + small_shape.stats.reallocs + 8 {
 			crash "unused mark anchors changed shaping allocation calls"
 		}

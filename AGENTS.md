@@ -198,7 +198,7 @@ never changes a result on a legitimate font.
 
 - Continuously review what belongs in the repository. Keep each change
   focused and remove superseded code, fixtures and diagnostics.
-- Prefer `roc-fuzz` and property-based tests for broad coverage. Distil
+- Prefer `roc-star` and property-based tests for broad coverage. Distil
   discovered failures into small permanent regression witnesses.
 - Retain a compact set of independent oracle checkpoints for numerical
   behavior that properties alone cannot establish. Select meaningful
@@ -255,7 +255,7 @@ shaping stage:
   divergence with its reason;
 - where ordering, interacting choices or integer boundaries leave a gap in
   those checks, derive an independent expectation from the format contract.
-  Use roc-fuzz `Model` for bounded histories and `Solve` for integer laws.
+  Use roc-star `Model` for bounded histories and `Solve` for integer laws.
   Check a plausible decision mutation in a scratch worktree. See
   `docs/fuzzing.adoc` for the suite and contributor workflow;
 - test aggregated problems, truncated and corrupted files, and empty and

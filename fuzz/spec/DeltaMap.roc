@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Solve
+import star.Solve
 
 # OpenType 1.9.1, DeltaSetIndexMap and horizontal metrics variations.
 # https://learn.microsoft.com/en-us/typography/opentype/spec/otvarcommonformats#associating-target-items-to-variation-data

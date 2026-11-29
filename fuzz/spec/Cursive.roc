@@ -1,7 +1,7 @@
 import build.FontBuild
 import font.Font
-import fuzz.Fuzz
-import fuzz.Model
+import star.Fuzz
+import star.Model
 
 # OpenType 1.9.1 GPOS type 3 format 1. The run direction selects the
 # horizontal pen equations. The lookup flag selects the cross-axis root.
@@ -199,7 +199,7 @@ machine = |config| {
 	font = prepared(config, Direct)
 	{
 		init: [],
-		actions: |letters| if (letters.len() < 3) ['A', 'B', 'D', 'E'] else [],
+		enabled: |letters| if (letters.len() < 3) ['A', 'B', 'D', 'E'] else [],
 		step: |letters, ch| letters.append(ch),
 		rules: [
 			Model.always("anchors agree with independent pen geometry", |letters| agrees(font, config, letters)),

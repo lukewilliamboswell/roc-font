@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # OpenType 1.9.1, Font Collection File Structure and TTC Header.
 # https://learn.microsoft.com/en-us/typography/opentype/spec/otff#font-collections
@@ -94,7 +94,7 @@ agrees = |world| {
 machine : Model.Machine(World, Action)
 machine = {
 	init: { bytes: fixture, order: faces, shared: 0 },
-	actions: |_| [SwapFront, SwapBack, ShareFromLater, ShareFromEarlier],
+	enabled: |_| [SwapFront, SwapBack, ShareFromLater, ShareFromEarlier],
 	step: |world, action| match action {
 		SwapFront => swap(world, 0)
 		SwapBack => swap(world, 1)

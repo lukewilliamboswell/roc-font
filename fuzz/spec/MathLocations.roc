@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # OpenType 1.9.1 MathKern tables. Each correction height separates two
 # value slots. The two corners' heights may pass each other, but heights
@@ -87,12 +87,12 @@ agrees = |world| {
 machine : Model.Machine(World, Location)
 machine = {
 	init: { font: fixture, location: Home },
-	actions: |_| [Home, Weight, Width, Both, Half],
+	enabled: |_| [Home, Weight, Width, Both, Half],
 	step: |world, location| { font: Font.at(world.font, settings(location)), location },
 	rules: [
 		Model.always("each corner retains its height and value slots at the selected location", agrees),
-		Model.sometimes_step("omitting width breaks the bottom-left tie", |{ before, action, after: _ }| before.location == Both and action == Weight),
-		Model.sometimes_step("omitting weight breaks the top-right tie", |{ before, action, after: _ }| before.location == Both and action == Width),
-		Model.sometimes_step("the default location restores both sets of distinct heights", |{ before, action, after: _ }| before.location == Both and action == Home),
+		Model.step_sometimes("omitting width breaks the bottom-left tie", |{ before, event, after: _ }| before.location == Both and event == Weight),
+		Model.step_sometimes("omitting weight breaks the top-right tie", |{ before, event, after: _ }| before.location == Both and event == Width),
+		Model.step_sometimes("the default location restores both sets of distinct heights", |{ before, event, after: _ }| before.location == Both and event == Home),
 	],
 }

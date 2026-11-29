@@ -149,9 +149,9 @@ time and allocations (architecture §9.4).
 
 == Allocation ratchet
 
-`bench/roc/alloc.roc` is a roc-fuzz app built with `roc build --fuzz`. It
+`bench/roc/alloc.roc` is a roc-star app built with `roc build --fuzz`. It
 replays one case file, runs the operation once inside
-`Fuzz.measure_allocs!`, and crashes on purpose to print its counts, so exit
+`Star.measure!`, and crashes on purpose to print its counts, so exit
 code 77 is the expected result:
 
 ----
@@ -201,7 +201,7 @@ shows exactly which counts moved; explain them in the review. Updating with
 `--only` or `--ops` changes only the cases measured. Updating in a checkout
 without the corpus keeps the corpus cases already recorded.
 
-roc-fuzz 0.8.0 exposes named measurement scopes with allocation and
+roc-star exposes named measurement scopes with allocation and
 reallocation calls, requested bytes, live bytes and peak live bytes. The
 benchmark diagnostic sums `stats.allocs` and `stats.reallocs` for the existing
 call-count ratchet, and separately ratchets `requested_bytes` and

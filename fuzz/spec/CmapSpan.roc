@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Solve
+import star.Solve
 
 # OpenType 1.9.1 cmap, Format 4. Each range offset counts from its own
 # word. The same glyph array word can serve several segments, even with

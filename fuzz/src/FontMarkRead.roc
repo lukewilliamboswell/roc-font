@@ -1,5 +1,6 @@
 import font.Font
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import MarkFixture
 import "../../tests/fonts/mark-attachment/DavidLibre-Regular.ttf" as david : List(U8)
 
@@ -11,7 +12,7 @@ test! : List(U8) => Fuzz.Outcome
 test! = |bytes| {
 	choice = bytes.first() ?? 0
 	if choice == 255 {
-		Fuzz.expect_no_leaks!(|| read(david))
+		Star.expect_no_leaks!(|| read(david))
 	} else {
 		kind = 4 + choice.to_u64() % 3
 		extended = choice.bitwise_and(0x04) != 0
@@ -29,7 +30,7 @@ test! = |bytes| {
 		if !Font.dropped(ok).is_empty() {
 			crash "a valid attachment recipe reported damaged tables"
 		}
-		Fuzz.expect_no_leaks!(|| Font.from_bytes(valid, Font.ReadOptions.{ strict: True }))
+		Star.expect_no_leaks!(|| Font.from_bytes(valid, Font.ReadOptions.{ strict: True }))
 		damaged = MarkFixture.bytes(kind, extended, x, y, count, fault)
 		lenient = Font.from_bytes(damaged, Font.ReadOptions.{})
 		strict = Font.from_bytes(damaged, Font.ReadOptions.{ strict: True })
