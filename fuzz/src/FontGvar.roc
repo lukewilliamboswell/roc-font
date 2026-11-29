@@ -1,4 +1,5 @@
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import font.Font
 import build.FontBuild
 
@@ -56,22 +57,22 @@ test! = |bytes| {
 			}
 		}
 	}
-	small_read = Fuzz.measure!("small-read", || Font.from_bytes(small.file, Font.ReadOptions.{}))
-	large_read = Fuzz.measure!("large-read", || Font.from_bytes(large.file, Font.ReadOptions.{}))
-	Fuzz.expect_no_leaks!(|| Font.from_bytes(large.file, Font.ReadOptions.{}))
+	small_read = Star.measure!("small-read", || Font.from_bytes(small.file, Font.ReadOptions.{}))
+	large_read = Star.measure!("large-read", || Font.from_bytes(large.file, Font.ReadOptions.{}))
+	Star.expect_no_leaks!(|| Font.from_bytes(large.file, Font.ReadOptions.{}))
 	if (large_read.stats.allocs + large_read.stats.reallocs) > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
 		crash "reading a font with 8 times the outlines and variations took ${(large_read.stats.allocs + large_read.stats.reallocs).to_str()} allocations, against ${(small_read.stats.allocs + small_read.stats.reallocs).to_str()}"
 	}
 	place = places.first() ?? Font.Variation.{}
-	small_at = Fuzz.measure!("small-at", || Font.at(small_font, place))
-	large_at = Fuzz.measure!("large-at", || Font.at(large_font, place))
-	Fuzz.expect_no_leaks!(|| Font.at(large_font, place))
+	small_at = Star.measure!("small-at", || Font.at(small_font, place))
+	large_at = Star.measure!("large-at", || Font.at(large_font, place))
+	Star.expect_no_leaks!(|| Font.at(large_font, place))
 	if (large_at.stats.allocs + large_at.stats.reallocs) > (small_at.stats.allocs + small_at.stats.reallocs) + 4 {
 		crash "moving a font with 8 times the shared tuples took ${(large_at.stats.allocs + large_at.stats.reallocs).to_str()} allocations, against ${(small_at.stats.allocs + small_at.stats.reallocs).to_str()}"
 	}
-	small_query = Fuzz.measure!("small-query", || box_sum(small_at.value))
-	large_query = Fuzz.measure!("large-query", || box_sum(large_at.value))
-	Fuzz.expect_no_leaks!(|| box_sum(large_at.value))
+	small_query = Star.measure!("small-query", || box_sum(small_at.value))
+	large_query = Star.measure!("large-query", || box_sum(large_at.value))
+	Star.expect_no_leaks!(|| box_sum(large_at.value))
 	if (large_query.stats.allocs + large_query.stats.reallocs) > (small_query.stats.allocs + small_query.stats.reallocs) + 4 {
 		crash "measuring ${own_glyphs.to_str()} glyphs took ${(large_query.stats.allocs + large_query.stats.reallocs).to_str()} allocations in a font 8 times larger, against ${(small_query.stats.allocs + small_query.stats.reallocs).to_str()}"
 	}

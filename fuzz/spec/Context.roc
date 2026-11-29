@@ -1,5 +1,5 @@
-import fuzz.Model
-import fuzz.Target
+import star.Model
+import star.Target
 import font.Font
 import build.FontBuild
 
@@ -97,7 +97,7 @@ model = |max_letters| {
 	shrink = context_font(ShrinkFirst)
 	{
 		init: Unchosen,
-		actions: |state| match state {
+		enabled: |state| match state {
 			Unchosen => [Choose(GrowFirst), Choose(ShrinkFirst)]
 			Text({ order: _, bytes }) => if (bytes.len() < max_letters) [Append('A'), Append('B'), Append('C')] else []
 		},

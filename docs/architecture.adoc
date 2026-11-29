@@ -741,7 +741,7 @@ aggregated problems and degenerate input. Run by `roc test`.
 |Fuzzing
 |Contracts on hostile and generated input: totality, determinism, bounded
 growth, index alignment, linear allocation, no leaks.
-|`fuzz/` (roc-fuzz targets, seeds, dictionaries), `scripts/run_fuzz.py`
+|`fuzz/` (roc-star targets, seeds, dictionaries), `scripts/run_fuzz.py`
 
 |Performance
 |Baselines that ratchet, and comparison with mature libraries.
@@ -863,11 +863,11 @@ The same corpus seeds the fuzz targets.
 
 === 7.3 Fuzzing
 
-Every reading or shaping stage has a roc-fuzz target asserting its
+Every reading or shaping stage has a roc-star target asserting its
 contract: totality, determinism, finite output, bounded growth, index
 alignment and clusters in range. Allocation is checked with
-`Fuzz.measure_allocs!` at two sizes against a linear bound, and leaks with
-`Fuzz.expect_no_leaks!`.
+`Star.measure!` at two sizes against a linear bound, and leaks with
+`Star.expect_no_leaks!`.
 
 Whole-pipeline targets say *that* reading or shaping scales badly; they
 cannot say *where*. So each hot feature also gets a narrow target: the
@@ -882,8 +882,9 @@ cost is the kind of problem these isolate early.
 A differential target shapes fuzzed text on corpus
 fonts and compares with recorded HarfBuzz output. Every crash is distilled
 into a permanent `## fuzz regression:` expect. The smoke run (fixed seed,
-seeds-only corpus) is deterministic and part of `scripts/check.roc`; the
-roc-fuzz release is pinned by URL and asset SHA-256 in `run_fuzz.py`.
+seeds-only corpus) is deterministic and part of `scripts/check.roc`.
+`scripts/run_fuzz.py` checks that every suite declares the pinned roc-star
+release URL and records the release version and archive digest in reports.
 Details are in `docs/fuzzing.adoc`.
 
 [#performance]
@@ -928,7 +929,7 @@ Allocation counts and leaked allocations of a Roc operation are
 deterministic for a given compiler and input (verified across runs). They
 are recorded per case in `bench/baseline.json` and ratchet. Requested bytes
 and peak live bytes are the next figures to ratchet; they need counters
-added to the roc-fuzz host (its allocator already keeps a size header),
+added to the roc-star host (its allocator already keeps a size header),
 since the binaries are statically linked and malloc cannot be intercepted.
 The ratchet:
 
@@ -983,7 +984,7 @@ benchmark corpus, not only the fuzz corpus.
 ----
 package/                 the package: public Font, internal modules with their own expects
   main.roc               exposes only public modules
-fuzz/                    roc-fuzz targets, seeds/, dictionaries/
+fuzz/                    roc-star targets, seeds/, dictionaries/
 tests/
   fonts/                 small committed fixtures with licences
   api/                   public API tests: app importing package/main.roc and support/

@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # OpenType 1.9.1, OpenType Layout Common Table Formats, “Feature variations”.
 # Each layout table uses its first matching condition set. Format 1 range
@@ -109,7 +109,7 @@ agrees = |font, weight, width| {
 machine : Model.Machine(World, Move)
 machine = {
 	init: { weight: Default, width: Default, font: Font.from_bytes(fixture, Font.ReadOptions.{ strict: True }) },
-	actions: |_| settings.join_map(|weight| settings.map(|width| { weight, width })),
+	enabled: |_| settings.join_map(|weight| settings.map(|width| { weight, width })),
 	step: |world, move| {
 		weight: location(move.weight),
 		width: location(move.width),
@@ -126,8 +126,8 @@ machine = {
 		Model.sometimes("both tables find two matches at their inclusive endpoint", |w| w.weight == Edge and w.width == Edge),
 		Model.sometimes("one unit above the overlap selects the later GSUB record and the earlier GPOS record", |w| w.weight == Above and w.width == Above),
 		Model.sometimes("one unit below the overlap selects the earlier GSUB record and the later GPOS record", |w| w.weight == Below and w.width == Below),
-		Model.sometimes_step("omitting weight restores its default after both axes moved", |{ before, action, after }| before.weight != Default and before.width != Default and action.weight == Omit and after.width != Default),
-		Model.sometimes_step("omitting width restores its default after both axes moved", |{ before, action, after }| before.weight != Default and before.width != Default and action.width == Omit and after.weight != Default),
+		Model.step_sometimes("omitting weight restores its default after both axes moved", |{ before, event, after }| before.weight != Default and before.width != Default and event.weight == Omit and after.width != Default),
+		Model.step_sometimes("omitting width restores its default after both axes moved", |{ before, event, after }| before.weight != Default and before.width != Default and event.width == Omit and after.weight != Default),
 	],
 }
 

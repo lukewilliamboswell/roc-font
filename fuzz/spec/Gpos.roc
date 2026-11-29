@@ -1,5 +1,5 @@
-import fuzz.Model
-import fuzz.Target
+import star.Model
+import star.Target
 import font.Font
 import build.FontBuild
 
@@ -107,7 +107,7 @@ model = |max_letters| {
 	nonzero = positioning_font(Nonzero)
 	{
 		init: Unchosen,
-		actions: |state| match state {
+		enabled: |state| match state {
 			Unchosen => [Choose(Absent), Choose(Zero), Choose(Nonzero)]
 			Text({ second: _, bytes }) => if (bytes.len() < max_letters) [Append('A'), Append('B'), Append('C')] else []
 		},

@@ -149,9 +149,9 @@ time and allocations (architecture §9.4).
 
 == Allocation ratchet
 
-`bench/roc/alloc.roc` is a roc-fuzz app built with `roc build --fuzz`. It
+`bench/roc/alloc.roc` is a roc-star app built with `roc build --fuzz`. It
 replays one case file, runs the operation once inside
-`Fuzz.measure_allocs!`, and crashes on purpose to print its counts, so exit
+`Star.measure!`, and crashes on purpose to print its counts, so exit
 code 77 is the expected result:
 
 ----
@@ -201,7 +201,7 @@ shows exactly which counts moved; explain them in the review. Updating with
 `--only` or `--ops` changes only the cases measured. Updating in a checkout
 without the corpus keeps the corpus cases already recorded.
 
-roc-fuzz 0.8.0 exposes named measurement scopes with allocation and
+roc-star exposes named measurement scopes with allocation and
 reallocation calls, requested bytes, live bytes and peak live bytes. The
 benchmark diagnostic sums `stats.allocs` and `stats.reallocs` for the existing
 call-count ratchet, and separately ratchets `requested_bytes` and
@@ -293,6 +293,57 @@ To add a comparator, add the operation to the program, register it in
 `COMPARATORS` in `scripts/bench.py` with the operations it supports and a
 one-line description, pin the library, and run
 `python3 scripts/bench.py --quick --langs <lang>`.
+
+[#workloads]
+== Workloads
+
+The comparison and the ratchet say what each case costs. To see how a cost
+grows, and which function carries it, use the roc-star workloads in
+`bench/roc/workloads.roc`. Each sized workload runs one operation at five
+doubling sizes of the quantity its cost depends on:
+
+* reading a `FontBuild.scaled` font with 32 to 512 copies of every table
+  item, of only legacy kerning pairs, or of only ligatures; planning it;
+  shaping 64 of its characters with a plan; and listing its code points;
+* on the shipped sans, looking up 1024 to 16384 characters, measuring the
+  extents of as many glyphs, shaping as many bytes of text with a plan or
+  through `Font.width`, and shaping 16 to 256 labels, planning each.
+
+Scenarios read the shipped sans and serif and the Inter metrics fixture,
+plan the shipped sans, and shape a paragraph with the shipped serif.
+
+Build the app against the served bundle, without `--fuzz` and with debug
+information, to a fresh path (macOS can kill a binary rebuilt in place), and
+run `bench`:
+
+[source,console]
+----
+$ python3 -I scripts/flight.py -- sh -c 'roc build --debug \
+    --replace-dep ./package/main.roc "$ROC_FONT_BUNDLE_URL" \
+    bench/roc/workloads.roc --output=.roc-font-tmp/workloads/bin-1'
+$ .roc-font-tmp/workloads/bin-1 bench --output=.roc-font-tmp/workloads/report
+$ .roc-font-tmp/workloads/bin-1 bench 'shape n bytes of text with a plan' --agent
+----
+
+Without `flight.py` and `--replace-dep` the build compiles `package/`
+directly: quicker while iterating on a change, but not what ships.
+
+`bench` reports instructions, time and allocations per case, fits each
+against the size, and names the functions that carry any growth. Compare
+retired instructions and allocation figures; time on a loaded machine is
+not repeatable. `--agent` prints one compact Markdown report, and, against
+the `bench.json` the previous run left at the same `--output`, what
+changed. `bench.app.html` in the output directory is the full report with
+flame graphs.
+
+A run returns its input with its result when the input holds a font, so
+freeing that font stays outside the measurement. The generated fonts are
+read strictly: past 512 copies their layout tables outgrow 16-bit offsets,
+and lenient reading would drop them without saying so.
+
+`bench` runs on Apple Silicon macOS and Linux x86-64. Linux reports
+instructions and cycles when the kernel allows access to performance
+counters. `scripts/check.roc` type-checks the app.
 
 == Add a benchmark
 

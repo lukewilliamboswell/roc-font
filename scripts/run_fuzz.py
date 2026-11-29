@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run the roc-font roc-fuzz targets.
+"""Build and run the roc-font roc-star fuzz targets.
 
 Every target is built natively with `roc build --fuzz` and run through the
 binary's supervised `run` command, which writes a report, a log and any
@@ -19,7 +19,7 @@ Typical use:
     python3 scripts/run_fuzz.py campaign font-read --seconds=1800
     python3 scripts/run_fuzz.py show font-read .roc-font-tmp/fuzz/crashes/font-read/<sha>
     python3 scripts/run_fuzz.py minimize font-read <input> <output>
-    python3 scripts/run_fuzz.py check-pin          # verify the roc-fuzz pin
+    python3 scripts/run_fuzz.py check-pin          # verify the roc-star binding
 
 Targets import the package bundle `roc bundle` makes, served on loopback
 (scripts/flight.py), never package/ sources; `--source` compiles package/
@@ -61,20 +61,12 @@ VARIATION_SUITE = FUZZ_ROOT / "variation_suite.roc"
 TMP_ROOT = Path(os.environ.get("ROC_FONT_TMPDIR", ROOT / ".roc-font-tmp")).resolve()
 WORK_ROOT = TMP_ROOT / "fuzz"
 
-# The roc-fuzz platform every target must declare. The bundle name is the
-# content hash roc checks on download; sha256 is the release asset's digest
-# (verified against `gh release view 0.8.0 --repo lukewilliamboswell/roc-fuzz`
-# and the cached download), and commit is the tag's commit.
-ROC_FUZZ_RELEASE = {
-    "version": "0.8.0",
-    "commit": "f06ab8dbfd9a49604cb9d612b0a6fc7205af09a0",
-    "bundle": "BUNcJDHxCd7xLVSe3WBioyXqR6tm1MqXwzwGgtnmqK43.tar.zst",
-    "sha256": "8d7a2df0c33658e33968e774f9b62669a290fbbf05d477982458a382b89fa664",
-}
-ROC_FUZZ_URL = (
-    "https://github.com/lukewilliamboswell/roc-fuzz/releases/download/"
-    f"{ROC_FUZZ_RELEASE['version']}/{ROC_FUZZ_RELEASE['bundle']}"
-)
+# The published roc-star bundle every suite and workload must declare.
+ROC_STAR_RELEASE = "0.9.0-rc1"
+ROC_STAR_URL = "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst"
+ROC_STAR_SHA256 = "b14963b02642ba07638876f10a590c19f0a758dac93528ecb72a9773dbba63a6"
+
+
 PLATFORM_RE = re.compile(r'platform\s+"([^"]+)"')
 
 # Real fonts used as seeds, from the committed fixtures and the fetched
@@ -390,40 +382,20 @@ def resolve_targets(requested: Sequence[str]) -> list[str]:
 # ------------------------------------------------------------- the pin
 
 
-def roc_cache_dir() -> Path:
-    base = os.environ.get("XDG_CACHE_HOME")
-    if sys.platform == "darwin":
-        default = Path.home() / "Library" / "Caches"
-    else:
-        default = Path.home() / ".cache"
-    return (Path(base) if base else default) / "roc" / "packages"
-
-
 def check_pin(quiet: bool = False) -> list[str]:
-    """Problems with the roc-fuzz pin: an app declaring another platform,
-    or a cached download whose digest differs from the release's."""
+    """Report apps that do not declare the pinned roc-star bundle."""
     problems: list[str] = []
     suites = dict.fromkeys(config.suite for config in TARGETS.values())
-    sources = [SPEC_APP, ROOT / "bench" / "roc" / "alloc.roc", *suites]
+    sources = [SPEC_APP, ROOT / "bench" / "roc" / "alloc.roc", ROOT / "bench" / "roc" / "workloads.roc", *suites]
     for source in sources:
         if not source.is_file():
             problems.append(f"missing {display(source)}")
             continue
-        urls = PLATFORM_RE.findall(source.read_text(encoding="utf-8"))
-        if urls != [ROC_FUZZ_URL]:
-            problems.append(
-                f"{display(source)} declares platform {urls or 'none'}, expected the pinned {ROC_FUZZ_URL}"
-            )
-    stem = ROC_FUZZ_RELEASE["bundle"].removesuffix(".tar.zst")
-    cached = roc_cache_dir() / stem / ROC_FUZZ_RELEASE["bundle"]
-    if cached.is_file():
-        digest = sha256_bytes(cached.read_bytes())
-        if digest != ROC_FUZZ_RELEASE["sha256"]:
-            problems.append(f"cached {cached} has SHA-256 {digest}, expected {ROC_FUZZ_RELEASE['sha256']}")
-        elif not quiet:
-            print(f"roc-fuzz {ROC_FUZZ_RELEASE['version']}: cached bundle digest matches ({cached})")
-    elif not quiet:
-        print(f"roc-fuzz {ROC_FUZZ_RELEASE['version']}: no cached bundle at {cached} yet; roc checks the content hash on download")
+        declared = PLATFORM_RE.findall(source.read_text(encoding="utf-8"))
+        if declared != [ROC_STAR_URL]:
+            problems.append(f"{display(source)} declares platform {declared or 'none'}, expected {ROC_STAR_URL}")
+    if not quiet and not problems:
+        print(f"roc-star {ROC_STAR_RELEASE}: {ROC_STAR_URL}, SHA-256 {ROC_STAR_SHA256}")
     return problems
 
 
@@ -628,8 +600,8 @@ def run_target(name: str, mode: str, args: argparse.Namespace) -> dict[str, obje
         "--print-final-stats",
         f"--source-revision={git_revision()}",
         f"--roc-version={command_output([args.roc, 'version'])}",
-        f"--platform-release={ROC_FUZZ_RELEASE['version']}",
-        f"--platform-sha256={ROC_FUZZ_RELEASE['sha256']}",
+        f"--platform-release={ROC_STAR_RELEASE}",
+        f"--platform-sha256={ROC_STAR_SHA256}",
     ]
     if mode == "smoke":
         command += [f"--runs={args.runs or config.smoke_runs}", f"--seed={args.seed}"]
@@ -686,7 +658,7 @@ def run_mode(args: argparse.Namespace) -> int:
             results.append(run_target(name, args.command, args))
         else:
             results.append({"target": name, "outcome": "suite unavailable"})
-    print(f"\nfuzz {args.command} summary (roc-fuzz {ROC_FUZZ_RELEASE['version']}, work dir {display(WORK_ROOT)}):")
+    print(f"\nfuzz {args.command} summary (roc-star {ROC_STAR_RELEASE}, work dir {display(WORK_ROOT)}):")
     for result in results:
         print(
             f"  {result['target']:<12} {str(result['outcome']):<14}"
@@ -716,15 +688,15 @@ def spec_smoke(args: argparse.Namespace) -> int:
 
     provenance = [f"--source-revision={git_revision()}",
                   f"--roc-version={command_output([args.roc, 'version'])}",
-                  f"--platform-release={ROC_FUZZ_RELEASE['version']}",
-                  f"--platform-sha256={ROC_FUZZ_RELEASE['sha256']}"]
+                  f"--platform-release={ROC_STAR_RELEASE}",
+                  f"--platform-sha256={ROC_STAR_SHA256}"]
     status = 0
     for name in inventory.stdout.splitlines():
         report_dir = WORK_ROOT / "runs" / "spec" / name
         if report_dir.exists():
             shutil.rmtree(report_dir)
         report_dir.parent.mkdir(parents=True, exist_ok=True)
-        # roc-fuzz seeds this fresh corpus from the target's named examples.
+        # roc-star seeds this fresh corpus from the target's named examples.
         with tempfile.TemporaryDirectory(prefix="corpus-", dir=report_dir.parent) as corpus:
             command = [str(binary), f"--target={name}", "run", corpus, f"--report-dir={report_dir}",
                        f"--runs={args.runs}", f"--seed={args.seed}", *provenance]
@@ -849,7 +821,7 @@ def make_parser() -> argparse.ArgumentParser:
     add_build_options(minimize)
 
     sub.add_parser("list", help="list targets, their sources and contracts")
-    sub.add_parser("check-pin", help="verify every target declares the pinned roc-fuzz release")
+    sub.add_parser("check-pin", help="verify every target declares the pinned roc-star release")
     return parser
 
 
@@ -872,7 +844,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             for problem in problems:
                 print(f"error: {problem}", file=sys.stderr)
             if not problems:
-                print(f"roc-fuzz pin ok: {ROC_FUZZ_URL}")
+                print("roc-star pin ok")
             return 1 if problems else 0
     except ValueError as problem:
         parser.error(str(problem))

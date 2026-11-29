@@ -1,6 +1,7 @@
 import "../../tests/fonts/math/math-precise-variable.ttf" as precise_file : List(U8)
 import "../../tests/fonts/math/math-constant-variable.ttf" as constant_file : List(U8)
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import font.Font
 import build.FontBuild
 import "../../tests/fonts/math/NotoSansMath-Regular.ttf" as noto_file : List(U8)
@@ -24,20 +25,20 @@ test! = |bytes| {
 	small = check_generated(small_bytes, 8, delta)
 	middle = check_generated(middle_bytes, 64, delta)
 	large = check_generated(large_bytes, 256, delta)
-	a = Fuzz.measure!("a", || Font.from_bytes(small_bytes, Font.ReadOptions.{}))
-	b = Fuzz.measure!("b", || Font.from_bytes(middle_bytes, Font.ReadOptions.{}))
-	c = Fuzz.measure!("c", || Font.from_bytes(large_bytes, Font.ReadOptions.{}))
+	a = Star.measure!("a", || Font.from_bytes(small_bytes, Font.ReadOptions.{}))
+	b = Star.measure!("b", || Font.from_bytes(middle_bytes, Font.ReadOptions.{}))
+	c = Star.measure!("c", || Font.from_bytes(large_bytes, Font.ReadOptions.{}))
 	if (b.stats.allocs + b.stats.reallocs) > 10 * (a.stats.allocs + a.stats.reallocs) + 128 or (c.stats.allocs + c.stats.reallocs) > 5 * (b.stats.allocs + b.stats.reallocs) + 128 {
 		crash "MATH reading allocations grew faster than the generated table sizes"
 	}
-	qa = Fuzz.measure!("qa", || query(small, 1))
-	qb = Fuzz.measure!("qb", || query(middle, 1))
-	qc = Fuzz.measure!("qc", || query(large, 1))
+	qa = Star.measure!("qa", || query(small, 1))
+	qb = Star.measure!("qb", || query(middle, 1))
+	qc = Star.measure!("qc", || query(large, 1))
 	if (qb.stats.allocs + qb.stats.reallocs) > (qa.stats.allocs + qa.stats.reallocs) + 2 or (qc.stats.allocs + qc.stats.reallocs) > (qa.stats.allocs + qa.stats.reallocs) + 2 {
 		crash "one MATH glyph query allocates with unrelated glyph count"
 	}
-	Fuzz.expect_no_leaks!(|| Font.from_bytes(large_bytes, Font.ReadOptions.{}))
-	Fuzz.expect_no_leaks!(|| query(large, 1))
+	Star.expect_no_leaks!(|| Font.from_bytes(large_bytes, Font.ReadOptions.{}))
+	Star.expect_no_leaks!(|| query(large, 1))
 	candidate = if bytes.take_first(4) == [0, 1, 0, 0] or bytes.take_first(4) == "OTTO".to_utf8() or bytes.take_first(4) == "ttcf".to_utf8() {
 		bytes
 	} else match choice % 6 {

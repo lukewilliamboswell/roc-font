@@ -1,5 +1,5 @@
 import font.Font
-import fuzz.Fuzz
+import star.Fuzz
 
 Scalar : { scalar : U32, offset : U64 }
 

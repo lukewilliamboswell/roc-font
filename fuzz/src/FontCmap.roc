@@ -1,4 +1,5 @@
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import font.Font
 import build.FontBuild
 
@@ -33,9 +34,9 @@ test! = |bytes| {
 	picks = bytes.drop_first(1).take_first(32)
 	small = recipe(choice, picks, 2)
 	large = recipe(choice, picks, 16)
-	small_read = Fuzz.measure!("small-read", || Font.from_bytes(small.file, Font.ReadOptions.{}))
-	large_read = Fuzz.measure!("large-read", || Font.from_bytes(large.file, Font.ReadOptions.{}))
-	Fuzz.expect_no_leaks!(|| Font.from_bytes(large.file, Font.ReadOptions.{}))
+	small_read = Star.measure!("small-read", || Font.from_bytes(small.file, Font.ReadOptions.{}))
+	large_read = Star.measure!("large-read", || Font.from_bytes(large.file, Font.ReadOptions.{}))
+	Star.expect_no_leaks!(|| Font.from_bytes(large.file, Font.ReadOptions.{}))
 	if (large_read.stats.allocs + large_read.stats.reallocs) > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
 		crash "reading a character map 8 times larger took ${(large_read.stats.allocs + large_read.stats.reallocs).to_str()} allocations, against ${(small_read.stats.allocs + small_read.stats.reallocs).to_str()}"
 	}
@@ -46,15 +47,15 @@ test! = |bytes| {
 	}
 	small_font = check!(small)
 	large_font = check!(large)
-	small_look = Fuzz.measure!("small-look", || lookups(small_font))
-	large_look = Fuzz.measure!("large-look", || lookups(large_font))
-	Fuzz.expect_no_leaks!(|| lookups(large_font))
+	small_look = Star.measure!("small-look", || lookups(small_font))
+	large_look = Star.measure!("large-look", || lookups(large_font))
+	Star.expect_no_leaks!(|| lookups(large_font))
 	if (large_look.stats.allocs + large_look.stats.reallocs) > (small_look.stats.allocs + small_look.stats.reallocs) + 8 {
 		crash "looking up ${probes.len().to_str()} characters took ${(large_look.stats.allocs + large_look.stats.reallocs).to_str()} allocations in a map 8 times larger, against ${(small_look.stats.allocs + small_look.stats.reallocs).to_str()}"
 	}
-	small_list = Fuzz.measure!("small-list", || Font.code_points(small_font))
-	large_list = Fuzz.measure!("large-list", || Font.code_points(large_font))
-	Fuzz.expect_no_leaks!(|| Font.code_points(large_font))
+	small_list = Star.measure!("small-list", || Font.code_points(small_font))
+	large_list = Star.measure!("large-list", || Font.code_points(large_font))
+	Star.expect_no_leaks!(|| Font.code_points(large_font))
 	if (large_list.stats.allocs + large_list.stats.reallocs) > 10 * (small_list.stats.allocs + small_list.stats.reallocs) + 64 {
 		crash "listing code points of a map 8 times larger took ${(large_list.stats.allocs + large_list.stats.reallocs).to_str()} allocations, against ${(small_list.stats.allocs + small_list.stats.reallocs).to_str()}"
 	}

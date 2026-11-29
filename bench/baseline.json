@@ -1,5 +1,5 @@
 {
-  "about": "Allocation ratchet for scripts/bench.py --check; see docs/benchmarks.adoc. Counts are roc_alloc plus roc_realloc calls made by one operation, measured with roc-fuzz Fuzz.measure! in a `roc build --fuzz --opt=speed` binary.",
+  "about": "Allocation ratchet for scripts/bench.py --check; see docs/benchmarks.adoc. Counts are roc_alloc plus roc_realloc calls made by one operation, measured with roc-star Star.measure! in a `roc build --fuzz --opt=speed` binary.",
   "cases": {
     "adv-huge-cmap/cmap/plane1-sweep": {
       "allocations": 0,
@@ -607,7 +607,7 @@
   },
   "compiler": {
     "build": "roc build --fuzz --opt=speed bench/roc/alloc.roc",
-    "roc_fuzz": "0.8.0",
+    "roc_star": "local",
     "version": "Roc compiler version nightly-2026-11-25-d5a4f1e"
   },
   "generator": {

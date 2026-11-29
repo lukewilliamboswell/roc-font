@@ -1,4 +1,5 @@
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import font.Font
 import build.FontBuild
 
@@ -32,17 +33,17 @@ test! = |bytes| {
 	text = text_of(small, picks)
 	small_font = check!(small, text)
 	large_font = check!(large, text)
-	small_read = Fuzz.measure!("small-read", || Font.from_bytes(small.file, Font.ReadOptions.{}))
-	large_read = Fuzz.measure!("large-read", || Font.from_bytes(large.file, Font.ReadOptions.{}))
-	Fuzz.expect_no_leaks!(|| Font.from_bytes(large.file, Font.ReadOptions.{}))
+	small_read = Star.measure!("small-read", || Font.from_bytes(small.file, Font.ReadOptions.{}))
+	large_read = Star.measure!("large-read", || Font.from_bytes(large.file, Font.ReadOptions.{}))
+	Star.expect_no_leaks!(|| Font.from_bytes(large.file, Font.ReadOptions.{}))
 	if (large_read.stats.allocs + large_read.stats.reallocs) > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
 		crash "reading coverage 8 times larger took ${(large_read.stats.allocs + large_read.stats.reallocs).to_str()} allocations, against ${(small_read.stats.allocs + small_read.stats.reallocs).to_str()}"
 	}
 	small_plan = Font.plan(small_font, Font.ShapeOptions.{})
 	large_plan = Font.plan(large_font, Font.ShapeOptions.{})
-	small_shape = Fuzz.measure!("small-shape", || Font.shape_planned(small_font, small_plan, text))
-	large_shape = Fuzz.measure!("large-shape", || Font.shape_planned(large_font, large_plan, text))
-	Fuzz.expect_no_leaks!(|| Font.shape_planned(large_font, large_plan, text))
+	small_shape = Star.measure!("small-shape", || Font.shape_planned(small_font, small_plan, text))
+	large_shape = Star.measure!("large-shape", || Font.shape_planned(large_font, large_plan, text))
+	Star.expect_no_leaks!(|| Font.shape_planned(large_font, large_plan, text))
 	if (large_shape.stats.allocs + large_shape.stats.reallocs) > (small_shape.stats.allocs + small_shape.stats.reallocs) + 8 {
 		crash "shaping one text with coverage 8 times larger took ${(large_shape.stats.allocs + large_shape.stats.reallocs).to_str()} allocations, against ${(small_shape.stats.allocs + small_shape.stats.reallocs).to_str()}"
 	}

@@ -1,5 +1,5 @@
-import fuzz.Model
-import fuzz.Target
+import star.Model
+import star.Target
 import font.Font
 import build.FontBuild
 
@@ -89,7 +89,7 @@ model = |max_letters| {
 	late_long = recipe_font(FeedLastLong)
 	{
 		init: Unchosen,
-		actions: |state| match state {
+		enabled: |state| match state {
 			Unchosen => [Choose(FeedFirstShort), Choose(FeedFirstLong), Choose(FeedLastShort), Choose(FeedLastLong)]
 			Text({ recipe: _, bytes }) => if (bytes.len() < max_letters) [Append('A'), Append('B'), Append('C')] else []
 		},

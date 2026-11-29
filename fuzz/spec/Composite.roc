@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # OpenType 1.9.1 gvar, “Point numbers and processing for composite
 # glyphs” (https://learn.microsoft.com/en-us/typography/opentype/spec/gvar).
@@ -128,7 +128,7 @@ expected = |world| {
 machine : Model.Machine(World, Action)
 machine = {
 	init: load({ b_first: False, scaled_offset: False, a_metrics: False, b_metrics: False }, Default),
-	actions: |world| [Reverse, ToggleOffset, ToggleA, ToggleB].concat(locations.drop_if(|loc| loc == world.location).map(|loc| At(loc))),
+	enabled: |world| [Reverse, ToggleOffset, ToggleA, ToggleB].concat(locations.drop_if(|loc| loc == world.location).map(|loc| At(loc))),
 	step: |world, action| {
 		c = world.components
 		match action {
@@ -151,7 +151,7 @@ machine = {
 		Model.sometimes("the varied offset stays unscaled at full strength", |w| !w.components.scaled_offset and w.location == Peak),
 		Model.sometimes("B is last and both components supply metrics", |w| !w.components.b_first and w.components.a_metrics and w.components.b_metrics and w.location == Peak),
 		Model.sometimes("A is last and both components supply metrics", |w| w.components.b_first and w.components.a_metrics and w.components.b_metrics and w.location == Peak),
-		Model.sometimes_step("a varied composite with two donors returns to default", |{ before, action, after }| before.location == Peak and action == At(Default) and after.components.a_metrics and after.components.b_metrics),
+		Model.step_sometimes("a varied composite with two donors returns to default", |{ before, event, after }| before.location == Peak and event == At(Default) and after.components.a_metrics and after.components.b_metrics),
 	],
 }
 

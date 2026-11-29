@@ -309,7 +309,7 @@ use the replay command printed by the runner.
 
 == Targets and their contracts
 
-Each target is a roc-fuzz app built natively with `roc build --fuzz`. Its
+Each target is a roc-star app built natively with `roc build --fuzz`. Its
 `test!` function crashes, with a message naming the broken promise, when
 the contract does not hold. `python3 scripts/run_fuzz.py list` prints the
 current list.
@@ -464,7 +464,7 @@ their seeds, and they use `fuzz/dictionaries/narrow.dict`.
 
 Every target also checks *cost*:
 
-* *Allocation linearity.* `Fuzz.measure_allocs!` counts the allocations of
+* *Allocation linearity.* `Star.measure!` counts the allocations of
   the operation at two sizes: reading `FontBuild.scaled` fonts built from 2
   and 16 copies of the input's choices, and shaping the text repeated 2 and
   16 times. The larger may take at most `10 × small + 256` allocations: an
@@ -489,8 +489,8 @@ Every target also checks *cost*:
   planning at one location: planning evaluates every feature variation
   record before the one that matches on one reused stack, so the larger
   font's 7 extra records must add no allocations.
-* *Leaks.* `Fuzz.expect_no_leaks!` runs the larger operation and fails if
-  anything it allocated is still live afterwards. roc-fuzz also checks
+* *Leaks.* `Star.expect_no_leaks!` runs the larger operation and fails if
+  anything it allocated is still live afterwards. roc-star also checks
   every input for leaks unless `--no-detect-leaks` is passed; the scripts
   never pass it.
 
@@ -506,7 +506,7 @@ not finished until its target exists, is seeded and is registered in
 == Layout
 
 Target modules live in `fuzz/src/`. The reader, shaping and variation
-apps in `fuzz/` collect them with `Fuzz.suite`. The apps name the package
+apps in `fuzz/` collect them with `Star.suite`. The apps name the package
 as `../package/main.roc`, and `run_fuzz.py` builds them against the
 `roc bundle` output, exactly what ships: it bundles the package, serves
 the bundle from a loopback address (`scripts/flight.py`) and passes
@@ -521,14 +521,14 @@ live in a separate test-only package, `tests/support/` (module
 app [target] {
 	build: "../tests/support/main.roc",
 	font: "../package/main.roc",
-	fuzz: platform "<pinned roc-fuzz URL>",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
 }
 
-import fuzz.Fuzz
+import star.Star
 import src/FontRead
 import src/FontCmap
 
-target = Fuzz.suite([FontRead.target, FontCmap.target])
+target = Star.suite([FontRead.target, FontCmap.target])
 ----
 
 `package/main.roc` never reaches `tests/support/`, so `roc bundle` and
@@ -561,7 +561,7 @@ python3 scripts/run_fuzz.py smoke font-cmap font-var  # some targets
 python3 scripts/run_fuzz.py smoke font-shape --runs=20000
 python3 scripts/run_fuzz.py campaign --seconds=600 # each target, persistent corpus
 python3 scripts/run_fuzz.py nightly                # 1800 s per target
-python3 scripts/run_fuzz.py check-pin              # targets use the pinned roc-fuzz platform
+python3 scripts/run_fuzz.py check-pin              # verify the roc-star release pin
 ----
 
 `smoke` starts each target from a fresh corpus holding only the seeds,
@@ -572,13 +572,13 @@ seeds, fonts present and compiler. It is the CI check and runs as a step of
 `scripts/check.roc`. `campaign` and `nightly` grow one persistent corpus
 per target and are for finding new failures.
 
-roc-fuzz 0.8.0 bounds framed inputs to 1 MiB. The seed builder reports
+roc-star bounds framed inputs to 1 MiB. The seed builder reports
 files above that bound instead of silently including unusable inputs; larger
 real fonts remain covered by conformance and benchmarks.
 
 The runner builds each selected suite once, checks its target inventory,
 and passes `--target=<name>` to its supervised `run` command. Each run records
-provenance (commit, compiler version, roc-fuzz release and bundle digest)
+provenance (commit, compiler version, roc-star release and platform digest)
 and keeps evidence even when the target crashes. Working state goes under
 the ignored `.roc-font-tmp/fuzz/` (or `$ROC_FONT_TMPDIR/fuzz/`):
 
@@ -591,11 +591,11 @@ runs/spec/<target>/       native reports for spec model targets
 crashes/<target>/<sha256> harvested failure inputs
 ----
 
-The roc-fuzz platform is pinned by release, bundle hash and asset SHA-256
-in `ROC_FUZZ_RELEASE` in `scripts/run_fuzz.py`. Every suite app must declare
-exactly that platform URL; `check-pin` (and every run) verifies it, and
-verifies the cached download's digest when it is present. To upgrade,
-change the URL in every app and the record in the script together.
+The fuzz suites, spec app and benchmarks use the published roc-star
+0.9.0-rc1 bundle. `check-pin` verifies every app declares the same release
+URL. Run reports record the release version and archive SHA-256 from
+`scripts/run_fuzz.py`. Update the app headers, version and digest together
+when changing the pin.
 
 == Seeds and corpus
 
@@ -678,7 +678,7 @@ crash may be added to `fuzz/seeds/` with its reason.
 . Write a module in `fuzz/src/` with a doc comment stating its input format
   and contract. Expose its `target` on the module's namesake type, add it
   to the suite, and make every broken promise `crash` with a specific message.
-. Include an allocation check at two sizes and `Fuzz.expect_no_leaks!` when
+. Include an allocation check at two sizes and `Star.expect_no_leaks!` when
   the stage allocates in proportion to its input.
 . Add `fuzz/seeds/<target>.json` and, if useful, a dictionary.
 . Register it and its suite in `TARGETS` in `scripts/run_fuzz.py` with its input bound,

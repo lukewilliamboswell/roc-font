@@ -1,0 +1,22 @@
+= roc-font 0.2.1
+
+This release updates the compiler used to build and test roc-font. The
+contributor suite uses the published roc-star 0.9.0-rc1 platform and adds
+benchmarks for reading, planning and shaping at increasing input sizes.
+The public API is unchanged.
+
+== Use this release
+
+[source,roc]
+----
+app [main!] {
+	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	font: "{package-url}",
+}
+
+import font.Font
+----
+
+The release includes the package bundle, examples, API reference and PDF
+manual. The Compilers section records the nightly used to build and test
+them.

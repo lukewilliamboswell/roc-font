@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # OpenType 1.9.1 gvar, "Processing inferred deltas for un-referenced
 # point numbers": use the two nearest touched points in contour order,
@@ -130,7 +130,7 @@ box = |world| {
 machine : Model.Machine(World, Action)
 machine = {
 	init: load([], Default),
-	actions: |world| {
+	enabled: |world| {
 		queries = locations.drop_if(|loc| loc == world.location).map(|loc| At(loc))
 		if (world.patches.len() < 2) queries.concat(patches.map(|p| Add(p))) else queries
 	},
@@ -151,7 +151,7 @@ machine = {
 		Model.sometimes("the widest untouched point lies between equal-coordinate unequal-delta anchors", |w| w.patches == [UnequalDeltas] and w.location == Peak),
 		Model.sometimes("the lowest untouched point takes a delta across the contour start", |w| w.patches == [Wrap] and w.location == Peak),
 		Model.sometimes("two tuples contribute at the same location", |w| w.patches == [SingleAnchor, OtherContour] and w.location == Half),
-		Model.sometimes_step("a previously varied outline returns to default", |{ before, action, after }| before.location == Peak and action == At(Default) and !after.patches.is_empty()),
+		Model.step_sometimes("a previously varied outline returns to default", |{ before, event, after }| before.location == Peak and event == At(Default) and !after.patches.is_empty()),
 	],
 }
 

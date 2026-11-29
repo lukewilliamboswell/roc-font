@@ -1,10 +1,10 @@
 app [target] {
 	build: "../../tests/support/main.roc",
 	font: "../../package/main.roc",
-	fuzz: platform "https://github.com/lukewilliamboswell/roc-fuzz/releases/download/0.8.0/BUNcJDHxCd7xLVSe3WBioyXqR6tm1MqXwzwGgtnmqK43.tar.zst",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
 }
 
-import fuzz.Fuzz
+import star.Star
 import AlternateRanges
 import Arabic
 import AvarPlateau
@@ -84,7 +84,7 @@ import VariationReading
 import VariationSequences
 import WidthBounds
 
-target = Fuzz.suite([Cmap.target, Context.target, Gpos.target, Gsub.target, Cursive.target, Arabic.target, Arabic.growth_target, Indic.target, Indic.growth_target, Thai.target, Thai.growth_target])
+target = Star.suite([Cmap.target, Context.target, Gpos.target, Gsub.target, Cursive.target, Arabic.target, Arabic.growth_target, Indic.target, Indic.growth_target, Thai.target, Thai.growth_target])
 
 expect AlternateRanges.check({})
 expect Arabic.check({})

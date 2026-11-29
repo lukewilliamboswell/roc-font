@@ -1,6 +1,6 @@
 # Fuzzing
 
-Seeds and dictionaries for roc-font's [roc-fuzz](https://github.com/lukewilliamboswell/roc-fuzz)
+Seeds and dictionaries for roc-font's [roc-star](https://github.com/lukewilliamboswell/roc-star)
 targets. `seeds/<target>.json` holds reviewed starting inputs, each with the
 reason it is there; `dictionaries/font.dict` holds font tags, signatures and
 edge values for mutation, and `dictionaries/narrow.dict` choice bytes for the

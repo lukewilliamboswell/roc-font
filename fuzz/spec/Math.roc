@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Solve
+import star.Solve
 
 # OpenType 1.9.1 §MATH, MathKern table.
 # https://learn.microsoft.com/en-us/typography/opentype/spec/math#mathkern-table

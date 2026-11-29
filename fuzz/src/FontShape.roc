@@ -1,4 +1,5 @@
-import fuzz.Fuzz
+import star.Fuzz
+import star.Star
 import font.Font
 import build.FontBuild
 import "../../tests/fonts/Inter-Regular-metrics.ttf" as inter_file : List(U8)
@@ -178,9 +179,9 @@ repeated = |text, copies| {
 ## them all.
 scaling! : Font, Str, Str => {}
 scaling! = |font, small, large| {
-	small_cost = Fuzz.measure!("small-cost", || Font.width(font, small))
-	large_cost = Fuzz.measure!("large-cost", || Font.width(font, large))
-	Fuzz.expect_no_leaks!(|| Font.width(font, large))
+	small_cost = Star.measure!("small-cost", || Font.width(font, small))
+	large_cost = Star.measure!("large-cost", || Font.width(font, large))
+	Star.expect_no_leaks!(|| Font.width(font, large))
 	if (large_cost.stats.allocs + large_cost.stats.reallocs) > 10 * (small_cost.stats.allocs + small_cost.stats.reallocs) + 256 {
 		crash "shaping 8 times the text took ${(large_cost.stats.allocs + large_cost.stats.reallocs).to_str()} allocations, against ${(small_cost.stats.allocs + small_cost.stats.reallocs).to_str()}"
 	}

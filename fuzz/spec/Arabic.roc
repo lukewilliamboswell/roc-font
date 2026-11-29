@@ -1,7 +1,8 @@
 import build.FontBuild
 import font.Font
-import fuzz.Fuzz
-import fuzz.Model
+import star.Fuzz
+import star.Star
+import star.Model
 
 # Unicode joining determines the forms before GSUB. The fixture makes
 # each requested form independently visible by a different glyph.
@@ -184,7 +185,7 @@ machine = |bound| {
 	}
 	{
 		init: Unchosen,
-		actions: |state| match state {
+		enabled: |state| match state {
 			Unchosen => edges.join_map(|before| edges.map(|after| Choose({ before, after })))
 			Text(t) => if (t.tokens.len() < bound) tokens.map(|token| Append(token)) else []
 		},
@@ -218,7 +219,7 @@ growth! = |bytes| {
 	var $previous = None
 	for size in [16, 128, 1024] {
 		text = if (blocked) Str.repeat("لَالا\u(200C)ل", size) else "ل".concat(Str.repeat("َ", size)).concat("ا")
-		measured = Fuzz.measure!("arabic-joining", || Font.shape_planned(face, plan, text))
+		measured = Star.measure!("arabic-joining", || Font.shape_planned(face, plan, text))
 		stats = measured.stats
 		run = measured.value
 		used = { allocs: stats.allocs + stats.reallocs, bytes: stats.requested_bytes, peak: stats.peak_live_bytes - stats.entry_live_bytes }

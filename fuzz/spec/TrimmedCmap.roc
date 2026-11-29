@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Solve
+import star.Solve
 
 # OpenType cmap format 10. A uint32 start and count describe an array
 # of uint16 glyphs. Roc bounds the whole span to Unicode before it

@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Solve
+import star.Solve
 
 # Unicode 18.0.0, D91 and Table 3-5, UTF-16 bit distribution.
 # https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-3/

@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Solve
+import star.Solve
 
 # OpenType hmtx, hhea and maxp: a long metric stores an advance and a
 # bearing, and each remaining glyph stores only its own bearing. The last

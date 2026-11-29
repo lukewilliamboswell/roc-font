@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 ScalarShaping := {}.{
 	check : {} -> Bool
@@ -96,7 +96,7 @@ machine = |direction| {
 	plan = Font.plan(font, Font.ShapeOptions.{ script: if (direction == Rtl) "Hebr" else "Latn", direction: if (direction == Rtl) RightToLeft else LeftToRight })
 	{
 		init: [],
-		actions: |letters| if (letters.len() < 3) [0x05D0, 0x05D1, 0x05D2, 'X'] else [],
+		enabled: |letters| if (letters.len() < 3) [0x05D0, 0x05D1, 0x05D2, 'X'] else [],
 		step: |letters, cp| letters.append(cp),
 		rules: [
 			Model.always("glyph fields and origins agree with source slots", |letters| agrees(font, plan, direction, letters)),

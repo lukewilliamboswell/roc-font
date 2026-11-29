@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # avar targets can repeat at different input knots. The plateau holds
 # the same signed coordinate and advance, and its adjacent segments
@@ -13,16 +13,16 @@ AvarPlateau := {}.{
 		machine : Model.Machine(World, Place)
 		machine = {
 			init: { font, place: Default },
-			actions: |_| [Limit, Before, Start, Inside, End, After, Default],
+			enabled: |_| [Limit, Before, Start, Inside, End, After, Default],
 			step: |world, place| {
 				(design, _) = coordinates(place)
 				{ place, font: Font.at(world.font, Font.Variation.{ axes: [{ tag: "XPLT", value: design }] }) }
 			},
 			rules: [
 				Model.always("the signed mapped coordinate determines the glyph advance", agrees),
-				Model.sometimes_step("cross the plateau entry from the sloped segment", |{ before, action, after: _ }| before.place == Before and action == Start),
-				Model.sometimes_step("move between the equal-valued plateau knots", |{ before, action, after: _ }| before.place == End and action == Start),
-				Model.sometimes_step("leave the plateau across the adjacent design step", |{ before, action, after: _ }| before.place == End and action == After),
+				Model.step_sometimes("cross the plateau entry from the sloped segment", |{ before, event, after: _ }| before.place == Before and event == Start),
+				Model.step_sometimes("move between the equal-valued plateau knots", |{ before, event, after: _ }| before.place == End and event == Start),
+				Model.step_sometimes("leave the plateau across the adjacent design step", |{ before, event, after: _ }| before.place == End and event == After),
 			],
 		}
 		result = Model.explore(machine, { depth: 2, key: |world| world.place, verify: EveryStep })

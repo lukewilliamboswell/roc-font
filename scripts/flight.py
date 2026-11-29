@@ -77,8 +77,9 @@ SENTINEL = (
 # or session state. Of package/ it keeps only data files (the default fonts
 # and licences, which conformance cases read as plain files); every .roc
 # file is left out and main.roc becomes the sentinel.
-MIRROR_SKIP = {".git", ".claude", ".blueprint", ".docs-out", ".roc-fuzz", ".roc-font-tmp", "dist",
+MIRROR_SKIP = {".git", ".claude", ".blueprint", ".docs-out", ".roc-fuzz", ".roc-star", ".roc-font-tmp", "dist",
                "generated-docs", "__pycache__"}
+# The sibling checkout holding the roc-star platform until it is released.
 
 
 def replace_dep(url: str) -> list[str]:

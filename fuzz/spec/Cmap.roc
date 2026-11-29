@@ -1,7 +1,7 @@
 import build.FontBuild
 import font.Font
-import fuzz.Fuzz
-import fuzz.Model
+import star.Fuzz
+import star.Model
 
 # OpenType 1.9.1, cmap, "Encoding records and encodings" and "Format 14:
 # Unicode variation sequences." Use one nominal map, preferring full
@@ -10,7 +10,7 @@ import fuzz.Model
 # base mapping. Unknown sequences use HarfBuzz's nominal fallback.
 # https://learn.microsoft.com/en-us/typography/opentype/spec/cmap
 Cmap := {}.{
-	target = Model.path_target({
+	target = Model.apply_target({
 		name: "cmap-sequences",
 		machine,
 		decode: |bytes| match bytes {
@@ -196,7 +196,7 @@ shaping_agrees = |ready| {
 machine : Model.Machine(World, Action)
 machine = {
 	init: Start,
-	actions: |world| match world {
+	enabled: |world| match world {
 		Start => repertoires.map(|repertoire| Read(repertoire))
 		Ready(ready) if ready.tokens.len() < 2 => FontBuild.counting(16).map(|n| Append(pick_token(n)))
 		_ => []
@@ -218,9 +218,9 @@ machine = {
 				_ => True
 			},
 		),
-		Model.always_step(
+		Model.step_always(
 			"glyph queries and coverage use the preferred nominal map",
-			|{ before, action: _, after }| match (before, after) {
+			|{ before, event: _, after }| match (before, after) {
 				(Start, Ready(ready)) => nominal_agrees(ready)
 				_ => True
 			},
@@ -247,12 +247,12 @@ machine = {
 	],
 }
 
-sequence_goal : Str, Repertoire, Token -> Model.Rule(World, Action)
+sequence_goal : Str, Repertoire, Token -> Model.Rule(World, Action, Bool)
 sequence_goal = |name, repertoire, token|
-	Model.sometimes_step(
+	Model.step_sometimes(
 		name,
-		|{ before, action, after: _ }| match before {
-			Ready(ready) => ready.repertoire == repertoire and action == Append(token)
+		|{ before, event, after: _ }| match before {
+			Ready(ready) => ready.repertoire == repertoire and event == Append(token)
 			_ => False
 		},
 	)

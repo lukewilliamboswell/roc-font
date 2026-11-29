@@ -1,7 +1,8 @@
 import build.FontBuild
 import font.Font
-import fuzz.Fuzz
-import fuzz.Model
+import star.Fuzz
+import star.Star
+import star.Model
 
 ## Modern Devanagari syllables compose without presentation lookups crossing
 ## their boundaries. The synthetic face makes substitutions in both reorder
@@ -154,7 +155,7 @@ machine = |bound| {
 	without_circle = fixture(False)
 	{
 		init: Unconfigured,
-		actions: |state| match state {
+		enabled: |state| match state {
 			Unconfigured => [True, False].join_map(|circle| [False, True].map(|characters| Choose({ circle, characters })))
 			Text(t) => {
 				if t.recipes.is_empty() {
@@ -203,7 +204,7 @@ growth! = |bytes| {
 	var $previous = None
 	for size in [16, 128, 1024] {
 		text = if (broken) Str.repeat("ि।", size) else Str.repeat("किर्कक्ति", size)
-		measured = Fuzz.measure!("indic-syllables", || Font.shape_planned(face, plan, text))
+		measured = Star.measure!("indic-syllables", || Font.shape_planned(face, plan, text))
 		stats = measured.stats
 		run = measured.value
 		used = { allocs: stats.allocs + stats.reallocs, bytes: stats.requested_bytes, peak: stats.peak_live_bytes - stats.entry_live_bytes }

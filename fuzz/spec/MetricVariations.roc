@@ -1,6 +1,6 @@
 import build.FontBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # OpenType 1.9.1, MVAR value tags and variation data evaluation.
 # https://learn.microsoft.com/en-us/typography/opentype/spec/mvar
@@ -115,14 +115,14 @@ agrees = |source, world| {
 machine : Source -> Model.Machine(World, Position)
 machine = |source| {
 	init: { font: fixture(source), position: Default },
-	actions: |_| [Default, WeightHalf, WidthHalf, BothHalf, Peak],
+	enabled: |_| [Default, WeightHalf, WidthHalf, BothHalf, Peak],
 	step: |world, position| { font: Font.at(world.font, variation(position)), position },
 	rules: [
 		Model.always("vertical metrics follow the selected base and sum the active regions before rounding", |world| agrees(source, world)),
 		Model.sometimes("both axes are halfway to their peaks", |world| world.position == BothHalf),
-		Model.sometimes_step("a variation with no axes restores the defaults", |{ before, action, after: _ }| before.position == Peak and action == Default),
-		Model.sometimes_step("omitting width clears its region contributions", |{ before, action, after: _ }| before.position == BothHalf and action == WeightHalf),
-		Model.sometimes_step("omitting weight clears its region contributions", |{ before, action, after: _ }| before.position == BothHalf and action == WidthHalf),
+		Model.step_sometimes("a variation with no axes restores the defaults", |{ before, event, after: _ }| before.position == Peak and event == Default),
+		Model.step_sometimes("omitting width clears its region contributions", |{ before, event, after: _ }| before.position == BothHalf and event == WeightHalf),
+		Model.step_sometimes("omitting weight clears its region contributions", |{ before, event, after: _ }| before.position == BothHalf and event == WidthHalf),
 	],
 }
 

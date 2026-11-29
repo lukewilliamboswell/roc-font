@@ -71,7 +71,7 @@ package:
 | Puppeteer 25.16.0 and the Chrome build it downloads | `tools/oracle/chrome/` (recording Chrome widths) | Apache-2.0; Chrome's own terms |
 | HarfBuzz, ttf-parser 0.25.1, rustybuzz 0.20.1, fontTools | `bench/compare/` (timing comparison) | Old MIT; MIT or Apache-2.0; MIT; MIT |
 | basic-cli | the conformance driver, API tests and benchmarks | UPL-1.0 |
-| roc-fuzz | fuzz targets and the allocation benchmark | MIT |
+| roc-star | fuzz targets, workloads and the allocation benchmark | MIT |
 | roc-docs (roc-automation tools-0.2.0) | rendering the manual; pinned in `Blueprint.lock` | UPL-1.0; its embedded fonts are listed by `roc-docs --licenses` |
 
 The shipped defaults now use the unchanged static TTF faces from these same

@@ -1,7 +1,7 @@
 import build.FontBuild
 import build.MarkBuild
 import font.Font
-import fuzz.Model
+import star.Model
 
 # Marks that a ligature lookup skips retain their original component. A
 # mark-to-mark lookup uses that provenance even when all the marks share
@@ -27,7 +27,7 @@ Action : [Accent, Close]
 machine : Font -> Model.Machine(State, Action)
 machine = |font| {
 	init: { closed: [], accents: 0 },
-	actions: |state|
+	enabled: |state|
 		if (state.closed.len() == 3) [] else if (state.accents == 2) [Close] else [Accent, Close],
 	step: |state, action| match action {
 		Accent => { ..state, accents: state.accents + 1 }
