@@ -44,13 +44,18 @@ Fractions := [].{
 
 FeatureSet : [All, Pair, OnlyNumerators, OnlyFraction]
 
+# Keep the lookup index concrete when constructing the singleton list.
+# nightly-2026-11-27-f79ae91 can alias the unannotated list literals.
+feature : Str, U64 -> { tag : Str, lookups : List(U64) }
+feature = |tag, lookup| { tag, lookups: [lookup] }
+
 # The decimal digits and the superscript share glyph 1. The two slashes
 # share glyph 2. Automatic forms depend on the source characters.
 fixture : FeatureSet -> Font
 fixture = |selection| {
-	numerator = { tag: "numr", lookups: [0] }
-	denominator = { tag: "dnom", lookups: [1] }
-	fraction = { tag: "frac", lookups: [2] }
+	numerator = feature("numr", 0)
+	denominator = feature("dnom", 1)
+	fraction = feature("frac", 2)
 	features = match selection {
 		All => [denominator, fraction, numerator]
 		Pair => [denominator, numerator]
