@@ -65,13 +65,13 @@
       "requested_bytes": 291161
     },
     "adv-many-ligature-lookups/read": {
-      "allocations": 165,
+      "allocations": 164,
       "case_sha256": "1c30f18cc1b3c1d0275f04bba7a914d811d1638c34ff4e454c810451ca8a24f3",
       "font_sha256": "f6dc072d0f45da2d7550c94cd51b9515df5d09e6b016e6f0ae4f766b679dd5fb",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 6942768,
-      "requested_bytes": 9451780
+      "peak_live_bytes": 6941616,
+      "requested_bytes": 9449456
     },
     "adv-many-ligature-lookups/shape/letters-large": {
       "allocations": 14,
@@ -79,7 +79,7 @@
       "font_sha256": "f6dc072d0f45da2d7550c94cd51b9515df5d09e6b016e6f0ae4f766b679dd5fb",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 7827433,
+      "peak_live_bytes": 7826281,
       "requested_bytes": 6095722
     },
     "adv-many-ligature-lookups/shape/letters-medium": {
@@ -88,7 +88,7 @@
       "font_sha256": "f6dc072d0f45da2d7550c94cd51b9515df5d09e6b016e6f0ae4f766b679dd5fb",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 5046249,
+      "peak_live_bytes": 5045097,
       "requested_bytes": 762386
     },
     "adv-many-ligature-lookups/shape/letters-small": {
@@ -97,7 +97,7 @@
       "font_sha256": "f6dc072d0f45da2d7550c94cd51b9515df5d09e6b016e6f0ae4f766b679dd5fb",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 4698601,
+      "peak_live_bytes": 4697449,
       "requested_bytes": 95666
     },
     "corpus-amiri-1.003/cmap/bmp-sweep": {
@@ -106,17 +106,17 @@
       "font_sha256": "cd2550c0f4c05eb341bf97958211aaa39382bca96577ba3a67d4a3b4912c43c0",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 957719,
+      "peak_live_bytes": 911063,
       "requested_bytes": 0
     },
     "corpus-amiri-1.003/read": {
-      "allocations": 141,
+      "allocations": 139,
       "case_sha256": "0f010c380114857a0557f11d4fc05725bfa094b551bd66fa68c1ec8f0abea7bf",
       "font_sha256": "cd2550c0f4c05eb341bf97958211aaa39382bca96577ba3a67d4a3b4912c43c0",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 1055321,
-      "requested_bytes": 1408952
+      "peak_live_bytes": 996137,
+      "requested_bytes": 1267420
     },
     "corpus-amiri-1.003/shape/words-medium": {
       "allocations": 14,
@@ -124,7 +124,7 @@
       "font_sha256": "cd2550c0f4c05eb341bf97958211aaa39382bca96577ba3a67d4a3b4912c43c0",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 1206733,
+      "peak_live_bytes": 1160077,
       "requested_bytes": 812679
     },
     "corpus-fira-code-6.2/cmap/bmp-sweep": {
@@ -133,17 +133,17 @@
       "font_sha256": "04149681350f161aca538858b88d17443c586cacca83c165939a13423fe91a26",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 762145,
+      "peak_live_bytes": 741409,
       "requested_bytes": 0
     },
     "corpus-fira-code-6.2/read": {
-      "allocations": 272,
+      "allocations": 270,
       "case_sha256": "58abf4297f36df23914a90ad31a8d60ada3de4dddd01648e22d3c7b19eeabfed",
       "font_sha256": "04149681350f161aca538858b88d17443c586cacca83c165939a13423fe91a26",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 711224,
-      "requested_bytes": 924470
+      "peak_live_bytes": 690488,
+      "requested_bytes": 860698
     },
     "corpus-fira-code-6.2/shape/words-medium": {
       "allocations": 19,
@@ -151,7 +151,7 @@
       "font_sha256": "04149681350f161aca538858b88d17443c586cacca83c165939a13423fe91a26",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 1022807,
+      "peak_live_bytes": 1002071,
       "requested_bytes": 825615
     },
     "corpus-hb-fuzzing-037322204d9b/read": {
@@ -223,17 +223,17 @@
       "font_sha256": "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 841317,
+      "peak_live_bytes": 794661,
       "requested_bytes": 0
     },
     "corpus-inter-4.1/read": {
-      "allocations": 120,
+      "allocations": 118,
       "case_sha256": "9e04eca22643f46e85146aec47992bbef9c79dbfe9351c04598650a4762ca0e7",
       "font_sha256": "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 827033,
-      "requested_bytes": 900042
+      "peak_live_bytes": 780377,
+      "requested_bytes": 758510
     },
     "corpus-inter-4.1/shape/words-medium": {
       "allocations": 19,
@@ -241,7 +241,7 @@
       "font_sha256": "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 1098235,
+      "peak_live_bytes": 1051579,
       "requested_bytes": 821799
     },
     "corpus-inter-variable-4.1/cmap/bmp-sweep": {
@@ -250,17 +250,17 @@
       "font_sha256": "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 1384101,
+      "peak_live_bytes": 1337445,
       "requested_bytes": 0
     },
     "corpus-inter-variable-4.1/read": {
-      "allocations": 179,
+      "allocations": 177,
       "case_sha256": "a54ca40f5ec88c3bd02f4822c0b85f9ab9748edc091209b493c43a30e1e7c4ae",
       "font_sha256": "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 1366486,
-      "requested_bytes": 1023241
+      "peak_live_bytes": 1319830,
+      "requested_bytes": 881709
     },
     "corpus-inter-variable-4.1/shape/words-medium": {
       "allocations": 19,
@@ -268,7 +268,7 @@
       "font_sha256": "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 1641019,
+      "peak_live_bytes": 1594363,
       "requested_bytes": 821799
     },
     "corpus-merriweather-4.009/cmap/bmp-sweep": {
@@ -277,17 +277,17 @@
       "font_sha256": "22e924e4ea00ef19a5b30dd2c5c32674009badb39bb4611336960eb32ad7a422",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 5008911,
+      "peak_live_bytes": 4995087,
       "requested_bytes": 0
     },
     "corpus-merriweather-4.009/read": {
-      "allocations": 184,
+      "allocations": 182,
       "case_sha256": "df716b4666d21cfe4eaa11e1db63ab833b4b2337d58374da19145552b1ee916a",
       "font_sha256": "22e924e4ea00ef19a5b30dd2c5c32674009badb39bb4611336960eb32ad7a422",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 4945356,
-      "requested_bytes": 663073
+      "peak_live_bytes": 4931532,
+      "requested_bytes": 620037
     },
     "corpus-merriweather-4.009/shape/words-medium": {
       "allocations": 14,
@@ -295,7 +295,7 @@
       "font_sha256": "22e924e4ea00ef19a5b30dd2c5c32674009badb39bb4611336960eb32ad7a422",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 5263801,
+      "peak_live_bytes": 5249977,
       "requested_bytes": 818668
     },
     "corpus-noto-emoji-3.002/cmap/bmp-sweep": {
@@ -304,17 +304,17 @@
       "font_sha256": "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 2481584,
+      "peak_live_bytes": 2480432,
       "requested_bytes": 0
     },
     "corpus-noto-emoji-3.002/read": {
-      "allocations": 103,
+      "allocations": 102,
       "case_sha256": "931f28edc9bac9720cbc1b12ec2341f3514a611ae585676ceba411a01297d268",
       "font_sha256": "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 2490132,
-      "requested_bytes": 932023
+      "peak_live_bytes": 2488980,
+      "requested_bytes": 929699
     },
     "corpus-noto-emoji-3.002/shape/words-medium": {
       "allocations": 13,
@@ -322,7 +322,7 @@
       "font_sha256": "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 2742246,
+      "peak_live_bytes": 2741094,
       "requested_bytes": 824479
     },
     "corpus-noto-sans-2.015/cmap/bmp-sweep": {
@@ -331,17 +331,17 @@
       "font_sha256": "f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 720595,
+      "peak_live_bytes": 707539,
       "requested_bytes": 0
     },
     "corpus-noto-sans-2.015/read": {
-      "allocations": 95,
+      "allocations": 92,
       "case_sha256": "a8a3d074f645b51733f806e40c4ff210a089f1406df9ea07bb4c82f6fb3a22eb",
       "font_sha256": "f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8",
       "leaked": 0,
       "optional": true,
       "peak_live_bytes": 715308,
-      "requested_bytes": 491988
+      "requested_bytes": 451248
     },
     "corpus-noto-sans-2.015/shape/words-medium": {
       "allocations": 14,
@@ -349,7 +349,7 @@
       "font_sha256": "f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 970233,
+      "peak_live_bytes": 957177,
       "requested_bytes": 813315
     },
     "corpus-noto-sans-arabic-2.013/cmap/bmp-sweep": {
@@ -358,17 +358,17 @@
       "font_sha256": "bd86ca02f087d7f3c3788ba458fb6b73744c7639ed276b8d870dba6def6c40d0",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 347201,
+      "peak_live_bytes": 341825,
       "requested_bytes": 0
     },
     "corpus-noto-sans-arabic-2.013/read": {
-      "allocations": 94,
+      "allocations": 92,
       "case_sha256": "9a0e7cb9cd443e2afb77cfddf01f9e5fddfc346c58c44c39bed7d7df4b37d76a",
       "font_sha256": "bd86ca02f087d7f3c3788ba458fb6b73744c7639ed276b8d870dba6def6c40d0",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 257506,
-      "requested_bytes": 215632
+      "peak_live_bytes": 252437,
+      "requested_bytes": 201780
     },
     "corpus-noto-sans-arabic-2.013/shape/words-medium": {
       "allocations": 12,
@@ -376,7 +376,7 @@
       "font_sha256": "bd86ca02f087d7f3c3788ba458fb6b73744c7639ed276b8d870dba6def6c40d0",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 607863,
+      "peak_live_bytes": 602487,
       "requested_bytes": 701239
     },
     "corpus-noto-sans-devanagari-2.007/cmap/bmp-sweep": {
@@ -385,17 +385,17 @@
       "font_sha256": "9c7d935139ea6a1e6ad9dbac4f6d27ece1e04bca8123c8888d00a0f9df4724cd",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 1028253,
+      "peak_live_bytes": 800805,
       "requested_bytes": 0
     },
     "corpus-noto-sans-devanagari-2.007/read": {
-      "allocations": 164,
+      "allocations": 161,
       "case_sha256": "8516999d2412549ce7ac1bf5577a334b8200e6dc96d9f4640def535a0a63bb0c",
       "font_sha256": "9c7d935139ea6a1e6ad9dbac4f6d27ece1e04bca8123c8888d00a0f9df4724cd",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 1075070,
-      "requested_bytes": 1958346
+      "peak_live_bytes": 795254,
+      "requested_bytes": 1431894
     },
     "corpus-noto-sans-devanagari-2.007/shape/words-medium": {
       "allocations": 12,
@@ -403,7 +403,7 @@
       "font_sha256": "9c7d935139ea6a1e6ad9dbac4f6d27ece1e04bca8123c8888d00a0f9df4724cd",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 1288915,
+      "peak_live_bytes": 1061467,
       "requested_bytes": 701239
     },
     "corpus-noto-serif-2.015/cmap/bmp-sweep": {
@@ -412,17 +412,17 @@
       "font_sha256": "a15cfbbc1539d707115111d672d590a3d70d4f74b4c0a315956da20ae19a14e1",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 762359,
+      "peak_live_bytes": 756215,
       "requested_bytes": 0
     },
     "corpus-noto-serif-2.015/read": {
-      "allocations": 92,
+      "allocations": 90,
       "case_sha256": "81c81132fc424553c2bcb56ba4873cab01cc4c777cc68427fc0aad1415fae5ed",
       "font_sha256": "a15cfbbc1539d707115111d672d590a3d70d4f74b4c0a315956da20ae19a14e1",
       "leaked": 0,
       "optional": true,
       "peak_live_bytes": 761738,
-      "requested_bytes": 465579
+      "requested_bytes": 445583
     },
     "corpus-noto-serif-2.015/shape/words-medium": {
       "allocations": 14,
@@ -430,7 +430,7 @@
       "font_sha256": "a15cfbbc1539d707115111d672d590a3d70d4f74b4c0a315956da20ae19a14e1",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 1011997,
+      "peak_live_bytes": 1005853,
       "requested_bytes": 813315
     },
     "corpus-ots-bad-0014256514b2/read": {
@@ -448,17 +448,17 @@
       "font_sha256": "08df266400933d3178d081a45f94a08814c3e55b4b7dd2e0ff69cb1329f13ab6",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 701499,
+      "peak_live_bytes": 657435,
       "requested_bytes": 0
     },
     "corpus-source-sans-3.052/read": {
-      "allocations": 93,
+      "allocations": 90,
       "case_sha256": "5792bf1633fa53fa6b8b693d96db1dd57c77d8a819636c3858d899744bb6bd90",
       "font_sha256": "08df266400933d3178d081a45f94a08814c3e55b4b7dd2e0ff69cb1329f13ab6",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 613460,
-      "requested_bytes": 560573
+      "peak_live_bytes": 569396,
+      "requested_bytes": 426809
     },
     "corpus-source-sans-3.052/shape/words-medium": {
       "allocations": 14,
@@ -466,7 +466,7 @@
       "font_sha256": "08df266400933d3178d081a45f94a08814c3e55b4b7dd2e0ff69cb1329f13ab6",
       "leaked": 0,
       "optional": true,
-      "peak_live_bytes": 956909,
+      "peak_live_bytes": 912845,
       "requested_bytes": 819198
     },
     "inter/advance/words-medium": {
@@ -475,7 +475,7 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 496921,
+      "peak_live_bytes": 450265,
       "requested_bytes": 0
     },
     "inter/cmap/bmp-sweep": {
@@ -484,7 +484,7 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 594397,
+      "peak_live_bytes": 547741,
       "requested_bytes": 0
     },
     "inter/kerning/words-large": {
@@ -493,7 +493,7 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 3590242,
+      "peak_live_bytes": 3543586,
       "requested_bytes": 5603090
     },
     "inter/kerning/words-medium": {
@@ -502,7 +502,7 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 851269,
+      "peak_live_bytes": 804613,
       "requested_bytes": 697447
     },
     "inter/kerning/words-small": {
@@ -511,7 +511,7 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 511826,
+      "peak_live_bytes": 465170,
       "requested_bytes": 89106
     },
     "inter/labels/labels-large": {
@@ -520,7 +520,7 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 592500,
+      "peak_live_bytes": 545844,
       "requested_bytes": 2693281
     },
     "inter/labels/labels-medium": {
@@ -529,7 +529,7 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 480852,
+      "peak_live_bytes": 434196,
       "requested_bytes": 351737
     },
     "inter/labels/labels-small": {
@@ -538,7 +538,7 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 466933,
+      "peak_live_bytes": 420277,
       "requested_bytes": 44206
     },
     "inter/plan-labels/labels-large": {
@@ -547,7 +547,7 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 590337,
+      "peak_live_bytes": 543681,
       "requested_bytes": 7141537
     },
     "inter/plan-labels/labels-medium": {
@@ -556,7 +556,7 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 478689,
+      "peak_live_bytes": 432033,
       "requested_bytes": 907769
     },
     "inter/plan-labels/labels-small": {
@@ -565,17 +565,17 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 466938,
+      "peak_live_bytes": 420282,
       "requested_bytes": 113710
     },
     "inter/read": {
-      "allocations": 106,
+      "allocations": 104,
       "case_sha256": "7727586a7e453a990607ba0b2bbd6dfd3b8f58e691c16f7a26e50698b61ace86",
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 559201,
-      "requested_bytes": 830826
+      "peak_live_bytes": 512545,
+      "requested_bytes": 689294
     },
     "inter/shape/words-large": {
       "allocations": 19,
@@ -583,7 +583,7 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 3590292,
+      "peak_live_bytes": 3543636,
       "requested_bytes": 6594259
     },
     "inter/shape/words-medium": {
@@ -592,7 +592,7 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 851315,
+      "peak_live_bytes": 804659,
       "requested_bytes": 821799
     },
     "inter/shape/words-small": {
@@ -601,14 +601,14 @@
       "font_sha256": "aee1d667e8df7bce848c20eec4d5fb266a7994c8ac010829a5fc900d681c675c",
       "leaked": 0,
       "optional": false,
-      "peak_live_bytes": 512304,
+      "peak_live_bytes": 465648,
       "requested_bytes": 105640
     }
   },
   "compiler": {
     "build": "roc build --fuzz --opt=speed bench/roc/alloc.roc",
-    "roc_star": "local",
-    "version": "Roc compiler version nightly-2026-11-25-d5a4f1e"
+    "roc_star": "0.9.0-rc1",
+    "version": "Roc compiler version nightly-2026-11-27-f79ae91"
   },
   "generator": {
     "fonttools": "4.61.1"

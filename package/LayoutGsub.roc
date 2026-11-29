@@ -56,13 +56,15 @@ LayoutGsub := {
 			ahead_len : U64,
 		},
 	),
-	ranges : List({ first : U64, last : U64, index : U64 }),
+	ranges : List({ first : U32, last : U32, index : U32 }),
 	values : List(U64),
 	rules : List({ back : U64, back_len : U64, input : U64, input_len : U64, ahead : U64, ahead_len : U64, records : U64, records_len : U64 }),
 	gdef : LayoutGdef,
 }.{
 
-	CoverageRange : { first : U64, last : U64, index : U64 }
+	# Coverage fields are 16-bit. A format 1 ClassDef's implied glyph IDs
+	# are sums of two 16-bit fields and can exceed 65535.
+	CoverageRange : { first : U32, last : U32, index : U32 }
 
 	Ranges : List(CoverageRange)
 
@@ -1840,12 +1842,12 @@ LayoutGsub := {
 		while $low < $high {
 			mid = ($low + $high) // 2
 			range = ranges.get(start + mid) ?? { first: 1, last: 0, index: 0 }
-			if glyph < range.first {
+			if glyph < range.first.to_u64() {
 				$high = mid
-			} else if glyph > range.last {
+			} else if glyph > range.last.to_u64() {
 				$low = mid + 1
 			} else {
-				$result = Ok(range.index + glyph - range.first)
+				$result = Ok(range.index.to_u64() + glyph - range.first.to_u64())
 				$low = $high
 			}
 		}
@@ -1867,12 +1869,12 @@ LayoutGsub := {
 		while $low < $high {
 			mid = ($low + $high) // 2
 			range = ranges.get(start + mid) ?? { first: 1, last: 0, index: 0 }
-			if glyph < range.first {
+			if glyph < range.first.to_u64() {
 				$high = mid
-			} else if glyph > range.last {
+			} else if glyph > range.last.to_u64() {
 				$low = mid + 1
 			} else {
-				$result = range.index
+				$result = range.index.to_u64()
 				$low = $high
 			}
 		}
@@ -2697,9 +2699,9 @@ LayoutGsub := {
 					$mode = if (sub.kind == 1) $mode else 2
 					for r in sub.coverage..<(sub.coverage + sub.coverage_len) {
 						range = $built.ranges.get(r) ?? { first: 1, last: 0, index: 0 }
-						$d0 = LayoutGsub.digest_range($d0, 0, range.first, range.last)
-						$d1 = LayoutGsub.digest_range($d1, 4, range.first, range.last)
-						$d2 = LayoutGsub.digest_range($d2, 9, range.first, range.last)
+						$d0 = LayoutGsub.digest_range($d0, 0, range.first.to_u64(), range.last.to_u64())
+						$d1 = LayoutGsub.digest_range($d1, 4, range.first.to_u64(), range.last.to_u64())
+						$d2 = LayoutGsub.digest_range($d2, 9, range.first.to_u64(), range.last.to_u64())
 					}
 					if sub.kind == 5 {
 						# The lookups this subtable's rules call, in rule order.
@@ -3118,30 +3120,36 @@ LayoutGsub := {
 		start = ranges.len()
 		if format == 1 and LayoutGsub.fits(at, 4 + 2 * count, data.len()) {
 			after = LayoutGsub.spend(data, steps, count)?
-			var $out = ranges
-			for i in 0..<count {
-				g = LayoutGsub.u16(data, at + 4 + 2 * i)
-				merged = if $out.len() > start {
-					match $out.last() {
-						Ok(last) if last.last + 1 == g and last.index + (last.last - last.first) + 1 == i => Ok({ first: last.first, last: g, index: last.index })
-						_ => Err(NotMerged)
-					}
-				} else {
-					Err(NotMerged)
-				}
-				$out = match merged {
-					# The list is not empty: it holds the range being merged.
-					Ok(range) => $out.set($out.len() - 1, range) ?? []
-					Err(_) => $out.append({ first: g, last: g, index: i })
-				}
-			}
-			Ok({ start, len: $out.len() - start, ranges: $out, steps: after })
+			filled = LayoutGsub.append_glyph_ranges(data, at + 4, count, ranges)
+			Ok({ start, len: filled.len() - start, ranges: filled, steps: after })
 		} else if format == 2 and LayoutGsub.fits(at, 4 + 6 * count, data.len()) {
 			after = LayoutGsub.spend(data, steps, count)?
 			Ok({ start, len: count, ranges: LayoutGsub.append_range_records(data, at + 4, count, ranges), steps: after })
 		} else {
 			Err(Bad(at))
 		}
+	}
+
+	append_glyph_ranges : List(U8), U64, U64, Ranges -> Ranges
+	append_glyph_ranges = |data, at, count, ranges| {
+		if count == 0 {
+			return ranges
+		}
+		first = LayoutGsub.u16(data, at)
+		var $out = ranges
+		var $first = first
+		var $last = first
+		var $index = 0
+		for i in 1..<count {
+			glyph = LayoutGsub.u16(data, at + 2 * i)
+			if glyph != $last + 1 {
+				$out = $out.append({ first: $first.to_u32_wrap(), last: $last.to_u32_wrap(), index: $index.to_u32_wrap() })
+				$first = glyph
+				$index = i
+			}
+			$last = glyph
+		}
+		$out.append({ first: $first.to_u32_wrap(), last: $last.to_u32_wrap(), index: $index.to_u32_wrap() })
 	}
 
 	## A class definition as ranges whose `index` is the class.
@@ -3163,7 +3171,7 @@ LayoutGsub := {
 				after = LayoutGsub.spend(data, steps, count)?
 				var $out = ranges
 				for k in 0..<count {
-					$out = $out.append({ first: first + k, last: first + k, index: LayoutGsub.u16(data, at + 6 + 2 * k) })
+					$out = $out.append({ first: (first + k).to_u32_wrap(), last: (first + k).to_u32_wrap(), index: LayoutGsub.u16(data, at + 6 + 2 * k).to_u32_wrap() })
 				}
 				Ok({ start, len: count, ranges: $out, steps: after })
 			} else {
@@ -3192,7 +3200,7 @@ LayoutGsub := {
 		var $out = ranges
 		for i in 0..<count {
 			r = at + 6 * i
-			$out = $out.append({ first: LayoutGsub.u16(data, r), last: LayoutGsub.u16(data, r + 2), index: LayoutGsub.u16(data, r + 4) })
+			$out = $out.append({ first: LayoutGsub.u16(data, r).to_u32_wrap(), last: LayoutGsub.u16(data, r + 2).to_u32_wrap(), index: LayoutGsub.u16(data, r + 4).to_u32_wrap() })
 		}
 		$out
 	}
@@ -3210,6 +3218,12 @@ LayoutGsub := {
 # this check.
 expect LayoutGsub.read([]).is_err()
 expect LayoutGsub.read(List.repeat(0, 9)).is_err()
+
+# A format 1 ClassDef's implied glyph IDs may span the 16-bit boundary.
+expect {
+	classes = LayoutGsub.read_classes([0, 1, 255, 255, 0, 2, 0, 3, 0, 7], 0, 0)?
+	LayoutGsub.class_of(classes.value, 65535) == 3 and LayoutGsub.class_of(classes.value, 65536) == 7 and LayoutGsub.class_of(classes.value, 0) == 0
+}
 
 # ------------------------------------------------------------ ligature sets
 
