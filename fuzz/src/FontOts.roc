@@ -19,6 +19,11 @@ test! = |bytes| {
 	large_read = clean!(large_clean, { choice, glyphs: 256, label: "large-clean" })
 	FontRead.check_read_cost!("undamaged font", { small: small_read, large: large_read })
 	tag = damaged_tag(choice)
+	if tag == "post" {
+		few = missing_names!("few-missing-names", 40)
+		many = missing_names!("many-missing-names", 320)
+		FontRead.check_read_cost!("post diagnostics", { small: few, large: many })
+	}
 	small = FontBuild.file(damage(small_clean, { choice, rest }))
 	large = FontBuild.file(damage(large_clean, { choice, rest }))
 	check_damaged!(small, tag)
@@ -37,6 +42,32 @@ test! = |bytes| {
 	}
 	FontRead.check_read_diagnostics!("damaged font", { small: small_read, large: damaged.stats }, problems)
 	Fuzz.keep
+}
+
+## Make every index refer to an absent name. Both counts differ
+## from the four glyphs in basic, so expect one extra problem.
+missing_names! : Str, U64 => Star.Stats
+missing_names! = |label, count| {
+	post = FontBuild.post(0x00020000, List.repeat(258, count), [])
+	file = FontBuild.file([{ tag: "post", data: post }].concat(FontBuild.basic))
+	read = Star.measure!(label, || Font.from_bytes(file, Font.ReadOptions.{}))
+	match read.value {
+		Err(problems) => {
+			if problems.len() != count + 1 {
+				crash "expected the post count and every missing name"
+			}
+			start = FontRead.table_span(file, "post").start
+			for i in 0..<problems.len() {
+				expected = BadTable({ table: "post", offset: (start + 32 + 2 * i).to_u32_wrap() })
+				if problems.get(i) != Ok(expected) {
+					crash "wrong post problem at index ${i.to_str()}"
+				}
+			}
+		}
+		Ok(_) => crash "accepted a post table with no stored names"
+	}
+	Star.expect_no_leaks!(|| Font.from_bytes(file, Font.ReadOptions.{}))
+	read.stats
 }
 
 Tables : List({ tag : Str, data : List(U8) })

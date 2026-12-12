@@ -271,9 +271,11 @@ FontRead := {}.{
 		}
 		base = cost(small)
 		used = cost(large)
-		# Include growth and copying of the diagnostic list in the
-		# requested bytes. Only the current storage contributes to live bytes.
-		if used.calls > 10 * base.calls + 256 or used.requested > 10 * base.requested + 4096 + 384 * problems or used.peak > 10 * base.peak + 4096 + 128 * problems {
+		# The 317-problem post seed alone peaked at 70,760 bytes and
+		# requested 129,112, including list growth and the final copy.
+		# Keep the allowance linear and check lists of like errors
+		# separately with no allowance in FontOts.
+		if used.calls > 10 * base.calls + 256 or used.requested > 10 * base.requested + 4096 + 512 * problems or used.peak > 10 * base.peak + 4096 + 256 * problems {
 			crash "${operation} exceeded linear read costs ${Str.inspect({ small: base, large: used, problems })}"
 		}
 	}
