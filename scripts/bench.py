@@ -12,7 +12,8 @@ Modes:
 
     python3 scripts/bench.py --quick              timing smoke run, about two minutes
     python3 scripts/bench.py                      full timing comparison
-    python3 scripts/bench.py --check              allocation ratchet only (fast)
+    python3 scripts/bench.py --check              allocation ratchet only
+    python3 scripts/bench.py --check --growth     also enforce Star workload ceilings
     python3 scripts/bench.py --check --update-baseline
                                                   record new allocation counts
     python3 scripts/bench.py --update-baseline    full run: record allocation
@@ -54,7 +55,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import flight  # noqa: E402
+import flight
+import roc_consumer  # noqa: E402
 from run_fuzz import ROC_STAR_RELEASE  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -197,6 +199,11 @@ def _build_font(names: list[str], cmap: dict[int, str], fea: str | None = None) 
     from fontTools.pens.ttGlyphPen import TTGlyphPen
 
     fb = FontBuilder(1000, isTTF=True)
+    # The pinned generator uses HarfBuzz to pack layout subtables. Falling
+    # back to the Python packer silently changes nine benchmark inputs.
+    if fea:
+        from fontTools.ttLib.tables.otBase import USE_HARFBUZZ_REPACKER
+        fb.font.cfg[USE_HARFBUZZ_REPACKER] = True
     fb.setupGlyphOrder(names)
     fb.setupCharacterMap(cmap)
     pen = TTGlyphPen(None)
@@ -342,8 +349,14 @@ def build_cases(notes: dict[str, str]) -> list[Case]:
         cases.append(Case(inter, "plan-labels", f"labels-{size}", text, size))
 
     version = fonttools_version()
+    try:
+        import uharfbuzz
+    except ImportError:
+        if version is not None:
+            notes["adversarial fonts"] = "install tools/oracle/requirements.txt for the HarfBuzz repacker"
+            version = None
     if version is None:
-        notes["adversarial fonts"] = "fontTools not importable; generated fonts skipped"
+        notes.setdefault("adversarial fonts", "fontTools not importable; generated fonts skipped")
     else:
         if version != FONTTOOLS_PIN:
             notes["fontTools"] = f"{version} differs from pin {FONTTOOLS_PIN}; generated font hashes may differ"
@@ -459,6 +472,9 @@ class Builder:
             self.skipped[name] = f"could not run {command[0]}: {error}"
             return False
         (self.out / "logs" / f"build-{name}.log").write_text(result.stdout + result.stderr)
+        if name == "roc" and result.returncode and roc_consumer.successful("build", result.returncode, result.stdout + result.stderr):
+            self.log(result.stdout + result.stderr)
+            return True
         if result.returncode:
             self.skipped[name] = f"build failed: {(result.stdout + result.stderr)[-2000:]}"
         return result.returncode == 0
@@ -479,6 +495,32 @@ class Builder:
                                 f"--output={binary}", *self.dep]):
             return []
         return [Impl("roc/roc-font", "roc", [str(binary)], OPS, "roc build --opt=speed")]
+
+    def check_growth(self) -> bool:
+        """Time optimized workloads separately from coverage-instrumented fuzz runs."""
+        binary = self.out / "bin" / "workloads"
+        output = self.out / "growth"
+        if not self.run("workloads", [self.roc, "build", "--opt=speed", "--debug",
+                                     str(BENCH / "roc" / "workloads.roc"), f"--output={binary}", *self.dep]):
+            return False
+        # Limit repeats of expensive setup. Leave detailed profiling to the
+        # standalone bench command. Keep the allocation measurements.
+        report = output / "bench.json"
+        report.unlink(missing_ok=True)
+        if not self.run("growth", [str(binary), "bench", "--no-cpu", "--max-runs=500",
+                                   "--agent", f"--output={output}"]):
+            return False
+        data = json.loads(report.read_text())
+        workloads = [w for w in data["workloads"] if w["kind"] == "workload"]
+        if data["instrumented"] or not workloads:
+            return False
+        for workload in workloads:
+            ceiling = workload.get("max_growth") or {}
+            if not ceiling.get("judged") or ceiling["over"] or len(workload["cases"]) < 3:
+                self.log(f"inconclusive or exceeded ceiling for {workload['name']}: {ceiling}")
+                return False
+        self.log(f"growth: {len(workloads)} ceilings passed ({data['headline']}); see {report}")
+        return True
 
     def alloc_binary(self) -> Path | None:
         self.roc_version()
@@ -992,6 +1034,7 @@ def parse_args(argv: list[str] | None = None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true",
                     help="allocation ratchet only: count allocations for every case and compare with the baseline")
+    ap.add_argument("--growth", action="store_true", help="enforce all native roc-star workload growth limits")
     ap.add_argument("--update-baseline", action="store_true",
                     help="write bench/baseline.json from this run (allocations; time ratios too after a full run)")
     ap.add_argument("--quick", action="store_true", help="drop large texts, short batches; a smoke run")
@@ -1121,8 +1164,14 @@ def run(args, dep: list[str]) -> int:
     (out / "report.md").write_text(markdown_report(report))
     log(f"wrote {out / 'results.json'} and {out / 'report.md'}")
 
+    if args.growth and not builder.check_growth():
+        log(f"error: workload check failed; see {out / 'logs'}")
+        return 1
     if args.update_baseline:
         errors = [k for k, v in measured.items() if "error" in v]
+        if not filtered and any(f["status"] == "unmeasured" for f in findings):
+            log("error: missing required cases, check tools/oracle/requirements.txt before updating")
+            return 1
         if errors:
             log(f"error: not updating the baseline; these cases failed: {', '.join(errors)}")
             return 1

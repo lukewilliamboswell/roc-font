@@ -49,10 +49,11 @@ FontBench :: {}.{
 
 	prepare : List(U8) -> Try(Prepared, Str)
 	prepare = |input| {
-		{ before: op_bytes, after: rest } = input.split_first('\n') ?? { before: [], after: [] }
-		{ before: length_bytes, after: data } = rest.split_first('\n') ?? { before: [], after: [] }
-		op = Str.from_utf8(op_bytes) ?? ""
-		length = U64.from_str(Str.from_utf8(length_bytes) ?? "") ?? 0
+		{ before: op_bytes, after: rest } = input.split_first('\n') ? |_| "missing operation line"
+		{ before: length_bytes, after: data } = rest.split_first('\n') ? |_| "missing font length line"
+		op = Str.from_utf8(op_bytes) ? |_| "invalid operation encoding"
+		length_text = Str.from_utf8(length_bytes) ? |_| "invalid font length encoding"
+		length = U64.from_str(length_text) ? |_| "invalid font length"
 		if length > data.len() {
 			Err("the case file is shorter than its font length")
 		} else {
