@@ -1,12 +1,10 @@
 import Bytes
 import LayoutVar
 
-## OpenType mathematical typesetting data, checked once and queried in
-## font units. Internal: layout of expressions belongs to the caller.
-## Prepared data retains checked bytes and scalar offsets, not nested
-## lists. Queries follow table order and are total, including absent data
-## and glyph ids past the font. Pixel devices are validated but contribute
-## zero at our font-unit boundary; variation devices use the GDEF store.
+## Read mathematical typesetting data in font units. Queries use checked
+## offsets into the MATH table and preserve the order of each list.
+## Pixel adjustments contribute zero in font units. Variation adjustments
+## come from the GDEF store at the selected location.
 TableMath := {
 	bytes : List(U8),
 	constants_at : U64,
@@ -163,14 +161,11 @@ TableMath := {
 	}
 
 	value : TableMath, U64, U64 -> I64
-	value = |math, base, at| {
-		v = Bytes.i16(math.bytes, at) + LayoutVar.device_delta(math.lv, math.loc, math.bytes, base, at + 2)
-		# A valid row has at most65535columns, each scalar at most1,
-		# and each delta fits I32. Even allowing binary32 accumulation
-		# error, the rounded delta is below2^48 in magnitude. Adding an
-		# I16 base therefore fits I64 without clamping valid font facts.
-		v
-	}
+	# A row has at most 65,535 signed 32-bit deltas with weights in [0, 1].
+	# Even with binary32 accumulation error the adjustment stays below
+	# 2^48 in magnitude, so adding the signed 16-bit base fits in I64.
+	value = |math, base, at|
+		Bytes.i16(math.bytes, at) + LayoutVar.device_delta(math.lv, math.loc, math.bytes, base, at + 2)
 
 	info_child : TableMath, U64 -> U64
 	info_child = |math, field| {
@@ -242,9 +237,8 @@ TableMath := {
 			return 0
 		}
 		n = Bytes.u16(math.bytes, at)
-		# HarfBuzz's inclusive binary search stops on the first equality
-		# it visits. Preserve that deterministic tie rule for duplicate
-		# heights instead of sorting, repairing or skipping equal records.
+		# For duplicate heights, HarfBuzz uses the first match visited
+		# by this inclusive binary search. Changing the midpoint changes ties.
 		var $lo = 0.I64
 		var $hi = n.to_i64_wrap() - 1
 		while $lo <= $hi {

@@ -1,89 +1,84 @@
+import FontVar
 import star.Fuzz
 import star.Star
 import font.Font
 import build.FontBuild
 
-## Layout that varies: pair kerning whose values take deltas from the
-## `GDEF` item variation store through device tables, and `GSUB` and
-## `GPOS` feature variations. The first input byte picks the shape of the
-## font: 1 to 3 axes (its value modulo 3), value records with or without a
-## stored x advance (bit 2), lookup variation records in `GSUB` (bit 3),
-## feature variations in `GPOS` (bit 4) and condition combinations (and,
-## or, not) besides axis ranges (bit 5) and two or three first classes
-## for the class kerning lookup (bit 6). The next 48 bytes choose the
-## store's regions (each on one axis, peaking at 1, 0.5 or -1 and so on,
-## some intermediate) and deltas; the pairs of three kerning lookups (pair
-## adjustment formats 1, 2 and 1 again) and each pair's device (none, a
-## `VariationIndex` into either of two data subtables, no variation, or a
-## hinting device, which adds nothing in font units); which lookups the
-## `kern`, `calt` and `rvrn` features use; feature variation records
-## (conditions on axis ranges, and the lookups that replace a feature's,
-## sometimes two for one feature, of which the first counts); lookup
-## variation records (keeping the feature's lookups or not, adding those
-## of each condition that holds); and the text, up to 24 glyphs: six that
-## one substitution lookup each replaces, and eleven that kern. The rest
-## chooses up to four locations, four bytes each (every axis at its
-## minimum, default, maximum or a fraction between). The same choices
-## build a font at two sizes: 24 and 192 glyphs, with 8 times the regions,
-## kerning pairs and substitution lookups, and records whose conditions
-## never hold, which only the extra glyphs use.
+## Build the same layout at 24 and 192 glyphs. Extra pair sets, regions
+## and lookups affect only glyphs outside the text. The model resolves
+## feature and lookup variations in record order and computes each
+## glyph's advance from its adjacent pair. Each private-use scalar
+## occupies three bytes and contributes one glyph.
 ##
-## Contract: both fonts read strictly with nothing dropped; shaping is total
-## and deterministic, and gives the run the recipe's model gives at every
-## location: each glyph replaced exactly when the lookup that replaces it
-## applies there (the first feature variation record whose conditions
-## hold, then the lookup variation records, decide), and the advances are
-## the glyphs' own plus, for every adjacent pair, each applied kerning
-## lookup's value: its stored value plus its device's delta, the region
-## scalars (exact at every location, since each region spans a power of
-## two) weighted by the deltas and rounded half up, nothing for a hinting
-## device or at the default location. Both fonts give the same run.
-## Reading the larger font takes at most `10 × small + 256` allocations
-## (linear); shaping the same text at a location with a plan costs no more
-## than 8 allocations more in the larger font (constant per call), and
-## planning no more than 8 more plus one for each of the 7 extra records
-## (which planning evaluates before giving up on them); nothing leaks.
+## Reading can grow with the tables. Planning reuses its condition stack,
+## and shaping a prepared plan needs the same space at both sizes.
 test! : List(U8) => Fuzz.Outcome
 test! = |bytes| {
 	choice = bytes.first() ?? 0
 	picks = bytes.drop_first(1).take_first(48)
 	small = recipe(choice, picks, 1)
 	large = recipe(choice, picks, 8)
-	places = locations(small.axes, bytes.drop_first(49))
+	places = FontVar.grid_locations(small.axes, bytes.drop_first(49))
 	glyphs = text_glyphs(picks)
-	text = Str.from_utf8_lossy(glyphs.join_map(utf8))
+	text = Str.from_utf8(glyphs.join_map(utf8)) ?? crash "text_glyphs produced an invalid private-use scalar"
+	# Each extra copy adds 18 pair sets per pair lookup, plus classes and substitutions.
+	FontVar.check_read!({ small: small.file, large: large.file, extra_bytes: 256 * 18 * 7 })
 	small_font = check!(small, places, glyphs, text)
 	large_font = check!(large, places, glyphs, text)
 	for place in places {
 		a = Font.shape(Font.at(small_font, place), text, Font.ShapeOptions.{})
 		b = Font.shape(Font.at(large_font, place), text, Font.ShapeOptions.{})
-		if Str.inspect(a) != Str.inspect(b) {
+		if a != b {
 			crash "the fonts shape the text differently at ${Str.inspect(Font.coordinates(Font.at(small_font, place)))}: ${Str.inspect(a.glyphs)} and ${Str.inspect(b.glyphs)}"
 		}
 	}
-	small_read = Star.measure!("small-read", || Font.from_bytes(small.file, Font.ReadOptions.{}))
-	large_read = Star.measure!("large-read", || Font.from_bytes(large.file, Font.ReadOptions.{}))
-	Star.expect_no_leaks!(|| Font.from_bytes(large.file, Font.ReadOptions.{}))
-	if (large_read.stats.allocs + large_read.stats.reallocs) > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
-		crash "reading 8 times the varied layout took ${(large_read.stats.allocs + large_read.stats.reallocs).to_str()} allocations, against ${(small_read.stats.allocs + small_read.stats.reallocs).to_str()}"
-	}
 	place = places.first() ?? Font.Variation.{}
-	small_at = Font.at(small_font, place)
-	large_at = Font.at(large_font, place)
+	a_location = Star.measure!("small-at", || Font.at(small_font, place))
+	b_location = Star.measure!("large-at", || Font.at(large_font, place))
+	Star.expect_no_leaks!(|| Font.at(large_font, place))
+	# GDEF stores one scalar per region.
+	FontVar.check_growth(
+		"layout at",
+		{
+			small: a_location.stats,
+			large: b_location.stats,
+			call_factor: 1,
+			extra_calls: 4,
+			extra_bytes: 4 * (large.regions.len() - small.regions.len()),
+		},
+	)
+	small_at = a_location.value
+	large_at = b_location.value
 	small_plan = Star.measure!("small-plan", || Font.plan(small_at, Font.ShapeOptions.{}))
 	large_plan = Star.measure!("large-plan", || Font.plan(large_at, Font.ShapeOptions.{}))
 	Star.expect_no_leaks!(|| Font.plan(large_at, Font.ShapeOptions.{}))
-	# Planning evaluates every feature variation record before the one
-	# that matches, the larger font's 7 extra records among them, on one
-	# reused stack, so extra records cost no allocations.
-	if (large_plan.stats.allocs + large_plan.stats.reallocs) > (small_plan.stats.allocs + small_plan.stats.reallocs) + 8 {
-		crash "planning with 8 times the lookups and records took ${(large_plan.stats.allocs + large_plan.stats.reallocs).to_str()} allocations, against ${(small_plan.stats.allocs + small_plan.stats.reallocs).to_str()}"
-	}
+	# Planning reuses one condition stack. Budget 16 bytes per extra
+	# lookup plus one list header for the seven additional records.
+	FontVar.check_growth(
+		"plan",
+		{
+			small: small_plan.stats,
+			large: large_plan.stats,
+			call_factor: 1,
+			extra_calls: 8,
+			extra_bytes: 16 * triggers * 7 + 24,
+		},
+	)
 	small_shape = Star.measure!("small-shape", || Font.shape_planned(small_at, small_plan.value, text))
 	large_shape = Star.measure!("large-shape", || Font.shape_planned(large_at, large_plan.value, text))
 	Star.expect_no_leaks!(|| Font.shape_planned(large_at, large_plan.value, text))
-	if (large_shape.stats.allocs + large_shape.stats.reallocs) > (small_shape.stats.allocs + small_shape.stats.reallocs) + 8 {
-		crash "shaping one text with 8 times the varied layout took ${(large_shape.stats.allocs + large_shape.stats.reallocs).to_str()} allocations, against ${(small_shape.stats.allocs + small_shape.stats.reallocs).to_str()}"
+	FontVar.check_growth(
+		"shape",
+		{
+			small: small_shape.stats,
+			large: large_shape.stats,
+			call_factor: 1,
+			extra_calls: 8,
+			extra_bytes: 0,
+		},
+	)
+	if small_shape.value != Font.shape(small_at, text, Font.ShapeOptions.{}) or large_shape.value != small_shape.value {
+		crash "the measured plans disagree with direct shaping"
 	}
 	Fuzz.keep
 }
@@ -343,7 +338,7 @@ floor_div = |a, b| if (a >= 0) a // b else -((-a + b - 1) // b)
 ## (exact: every span is a power of two).
 scalar : Region, List(I64) -> I64
 scalar = |r, coords| {
-	c = coords.get(r.axis) ?? 0
+	c = coords.get(r.axis) ?? crash "recipe axis out of range"
 	if c == r.peak {
 		16384
 	} else if c <= r.start or c >= r.end {
@@ -362,9 +357,16 @@ delta : Built, Device, List(I64) -> I64
 delta = |built, device, coords|
 	match device {
 		Index(outer, inner) if outer < 2 and coords.any(|c| c != 0) => {
-			row = (built.rows.get(outer) ?? []).get(inner) ?? []
-			columns = built.columns.get(outer) ?? []
-			sum = columns.map_with_index(|region, k| (region, k)).fold(0, |s, (region, k)| s + (row.get(k) ?? 0) * scalar(built.regions.get(region) ?? { axis: 0, start: 0, peak: 0, end: 0 }, coords))
+			rows = built.rows.get(outer) ?? crash "missing device subtable"
+			row = rows.get(inner) ?? crash "missing device row"
+			columns = built.columns.get(outer) ?? crash "missing device columns"
+			sum = columns.map_with_index(
+				|index, k| {
+					region = built.regions.get(index) ?? crash "missing device region"
+					value = row.get(k) ?? crash "missing device delta"
+					value * scalar(region, coords)
+				},
+			).fold(0, |total, term| total + term)
 			floor_div(sum + 8192, 16384)
 		}
 		_ => 0
@@ -380,7 +382,7 @@ lookup_kerning = |built, lookup, left, right, coords|
 	if lookup == 1 {
 		if left >= kerned and left < kerned + firsts {
 			j = left - kerned
-			cell = built.cells.get((1 + j % (built.height - 1)) * built.width + second_class(built.choice, built.width, right)) ?? { value: 0, device: NoDevice }
+			cell = built.cells.get((1 + j % (built.height - 1)) * built.width + second_class(built.choice, built.width, right)) ?? crash "class outside the generated matrix"
 			advance_value(built, cell.value, cell.device, coords)
 		} else {
 			0
@@ -393,10 +395,10 @@ lookup_kerning = |built, lookup, left, right, coords|
 		}
 	}
 
-holds : Condition, List(I64) -> Bool
-holds = |c, coords| {
+is_satisfied : Condition, List(I64) -> Bool
+is_satisfied = |c, coords| {
 	one = |r| {
-		v = coords.get(r.axis) ?? 0
+		v = coords.get(r.axis) ?? crash "recipe axis out of range"
 		r.min <= v and v <= r.max
 	}
 	first = c.ranges.first() ?? { axis: 0, min: 1, max: 0 }
@@ -416,7 +418,7 @@ holds = |c, coords| {
 feature_lookups : List({ conditions : List(Condition), substitutions : List({ feature : U64, lookups : List(U64) }) }), List({ feature : U64, keep : Bool, conditions : List({ condition : Condition, lookups : List(U64) }) }), U64, List(U64), List(I64) -> List(U64)
 feature_lookups = |records, lookup_records, feature, own, coords| {
 	current =
-		match records.find_first(|r| r.conditions.all(|c| holds(c, coords))) {
+		match records.find_first(|r| r.conditions.all(|c| is_satisfied(c, coords))) {
 			Ok(r) =>
 				match r.substitutions.find_first(|s| s.feature == feature) {
 					Ok(s) => s.lookups
@@ -425,32 +427,28 @@ feature_lookups = |records, lookup_records, feature, own, coords| {
 			Err(_) => own
 		}
 	match lookup_records.find_first(|v| v.feature == feature) {
-		Ok(v) => (if (v.keep) current else []).concat(v.conditions.keep_if(|c| holds(c.condition, coords)).join_map(|c| c.lookups))
+		Ok(v) => (if (v.keep) current else []).concat(v.conditions.keep_if(|c| is_satisfied(c.condition, coords)).join_map(|c| c.lookups))
 		Err(_) => current
 	}
 }
 
-## The run the model gives the text's glyphs at a location: the glyphs
-## after substitution and the width.
-model_run : Built, List(U64), List(I64) -> { glyphs : List(U64), width : I64 }
-model_run = |built, text, coords| {
+# A pair adjustment belongs to the left glyph. Summing the run alone
+# cannot detect a change that moves a delta to the other glyph.
+model_run : Built, { text : List(U64), coords : List(I64) } -> { glyphs : List(U64), advances : List(I64) }
+model_run = |built, { text, coords }| {
 	gsub = feature_lookups(built.gsub_records, built.gsub_lookup_records, 0, built.calt, coords).concat(feature_lookups(built.gsub_records, built.gsub_lookup_records, 1, built.rvrn, coords))
 	gpos = feature_lookups(built.gpos_records, [], 0, built.kern, coords)
 	glyphs = text.map(|g| if (g >= 1 and g <= triggers and gsub.any(|lookup| lookup == g - 1)) replaced + g - 1 else g)
-	var $width = 0
-	for k in 0..<glyphs.len() {
-		g = glyphs.get(k) ?? 0
-		$width = $width + 100 + (g % 400).to_i64_wrap()
-		if k + 1 < glyphs.len() {
-			right = glyphs.get(k + 1) ?? 0
-			for lookup in 0..<3 {
-				if gpos.any(|active| active == lookup) {
-					$width = $width + lookup_kerning(built, lookup, g, right, coords)
-				}
+	advances = glyphs.map_with_index(
+		|g, k| {
+			base = 100 + g.to_i64_wrap()
+			match glyphs.get(k + 1) {
+				Err(_) => base
+				Ok(right) => gpos.fold(base, |sum, lookup| sum + lookup_kerning(built, lookup, g, right, coords))
 			}
-		}
-	}
-	{ glyphs, width: $width }
+		},
+	)
+	{ glyphs, advances }
 }
 
 ## Up to 24 glyphs: substituted glyphs and kerning glyphs.
@@ -470,25 +468,6 @@ utf8 = |g| {
 	[(0xE0 + cp.shr_zf_wrap(12)).to_u8_wrap(), (0x80 + cp.shr_zf_wrap(6).bitwise_and(0x3F)).to_u8_wrap(), (0x80 + cp.bitwise_and(0x3F)).to_u8_wrap()]
 }
 
-## Up to four locations, four bytes each (every axis at its minimum,
-## default, maximum or a fraction between), then every axis at its
-## maximum and every axis at its minimum.
-locations : List({ tag : Str, min : I64, default : I64, max : I64 }), List(U8) -> List(Font.Variation)
-locations = |axes, bytes| {
-	whole = |v| Dec.from_attos(v.to_i128() * 1_000_000_000_000_000_000)
-	value = |a, b|
-		match b % 4 {
-			0 => whole(a.min)
-			1 => whole(a.default)
-			2 => whole(a.max)
-			_ => Dec.from_attos((a.min * 63 + (b // 4).to_i64_wrap() * (a.max - a.min)).to_i128() * 1_000_000_000_000_000_000 // 63)
-		}
-	count = (bytes.len() // 4).min(4)
-	chosen = FontBuild.counting(count).map(|k| Font.Variation.{ axes: axes.map_with_index(|a, i| { tag: a.tag, value: value(a, (bytes.get(4 * k + 1 + i) ?? 0).to_u64()) }) })
-	corner = |f| Font.Variation.{ axes: axes.map_with_index(|a, i| { tag: a.tag, value: whole(f(a, i)) }) }
-	chosen.concat([corner(|a, _| a.max), corner(|a, _| a.min)])
-}
-
 check! : Built, List(Font.Variation), List(U64), Str => Font
 check! = |built, places, glyphs, text| {
 	font = match Font.from_bytes(built.file, Font.ReadOptions.{ strict: True }) {
@@ -500,12 +479,12 @@ check! = |built, places, glyphs, text| {
 	}
 	n = text.to_utf8().len()
 	first = places.first() ?? Font.Variation.{}
-	if Str.inspect(Font.shape(Font.at(font, first), text, Font.ShapeOptions.{})) != Str.inspect(Font.shape(Font.at(font, first), text, Font.ShapeOptions.{})) {
+	if Font.shape(Font.at(font, first), text, Font.ShapeOptions.{}) != Font.shape(Font.at(font, first), text, Font.ShapeOptions.{}) {
 		crash "shaping the same text twice at one location gave different runs"
 	}
 	for place in places.append(Font.Variation.{}) {
 		moved = Font.at(font, place)
-		coords = Font.coordinates(moved).map(|c| c.value.to_i64())
+		coords = FontVar.checked_coords(moved, { axes: built.axes, place })
 		run = Font.shape(moved, text, Font.ShapeOptions.{})
 		count = run.glyphs.len()
 		if count != glyphs.len() or run.advances.len() != count or run.offsets.len() != count or run.clusters.len() != count or run.flags.len() != count {
@@ -514,18 +493,22 @@ check! = |built, places, glyphs, text| {
 		if run.clusters != FontBuild.counting(glyphs.len()).map(|k| 3 * k) or n != 3 * glyphs.len() {
 			crash "clusters are not the text's characters"
 		}
-		want = model_run(built, glyphs, coords)
+		want = model_run(built, { text: glyphs, coords })
 		if run.glyphs.map(|g| g.to_u64()) != want.glyphs {
 			crash "at ${Str.inspect(coords)} the glyphs are ${Str.inspect(run.glyphs)}, but the recipe gives ${Str.inspect(want.glyphs)}"
 		}
-		got = run.advances.fold(0, |sum, a| sum + a.x.to_i64())
-		if got != want.width {
-			crash "at ${Str.inspect(coords)} the width is ${got.to_str()}, but the recipe gives ${want.width.to_str()}"
+		got = run.advances.map(|a| a.x.to_i64())
+		if got != want.advances {
+			crash "at ${Str.inspect(coords)} advances are ${Str.inspect(got)}, expected ${Str.inspect(want.advances)}"
+		}
+		plan = Font.plan(moved, Font.ShapeOptions.{})
+		if Font.shape_planned(moved, plan, text) != run {
+			crash "planned shaping differs at ${Str.inspect(coords)}"
 		}
 		if !run.offsets.all(|o| o.x == 0 and o.y == 0) or !run.advances.all(|a| a.y == 0) {
 			crash "kerning moved a glyph off its advance"
 		}
-		if Font.width(moved, text).to_i64() != got {
+		if Font.width(moved, text).to_i64() != want.advances.fold(0, |sum, x| sum + x) {
 			crash "the width is not the sum of the advances"
 		}
 	}

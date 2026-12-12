@@ -1,28 +1,16 @@
 import TableVar
 import TableGlyfPoints
 
-## Glyph variations (`gvar`): how each glyph's points move between masters,
-## and glyph extents (ink boxes) at any location of a variable font.
+## Measure glyphs at a variable font location. Reading checks gvar against
+## the axis and glyph counts, then validates each tuple, point number and
+## packed delta within its glyph. Point numbers include four phantom points.
+## TableGlyfPoints.check_work bounds the cost even if every tuple applies.
 ##
-## Internal. Reading checks the header against `fvar` and `maxp`, the
-## shared tuples, the glyph data offsets (ascending and inside the table)
-## and every glyph's variation data: tuple headers, shared and private
-## point numbers (each naming a point of the glyph, counting its four
-## phantom points), and packed deltas, all inside their data. It then
-## checks the work any glyph can cost with its tuples applied
-## (`TableGlyfPoints.check_work`). After a successful read every query here
-## is total.
-##
-## Numbers follow HarfBuzz 14.6.0 bit for bit. HarfBuzz computes a tuple's
-## scalar in double precision (`TupleVariationHeader::calculate_scalar`)
-## and converts it to `float`; moves points by `delta * scalar` in single
-## precision; infers deltas of untouched points in single precision
-## (`infer_delta`); transforms composite components in single precision;
-## and rounds the box's edges half up. This module evaluates the same
-## operations in the same order on bit patterns: binary64 in `U64` for the
-## scalar, binary32 in `U32` (through `TableVar`) for the rest, with integer
-## arithmetic only. Every value stays finite: coordinates and deltas are
-## bounded by the formats, and scalars lie in [0, 1].
+## HarfBuzz 14.6.0 computes tuple scalars in double precision. It converts
+## each scalar to single precision before moving points, inferring missing
+## deltas and transforming components. We follow that order with integer
+## operations on binary64 and binary32 bit patterns, then round each edge
+## half up.
 TableGvar := {
 	bytes : List(U8),
 	axis_count : U64,
@@ -977,8 +965,8 @@ u32 = |v| u16(v.shr_zf_wrap(16).bitwise_and(0xFFFF)).concat(u16(v.bitwise_and(0x
 # composite glyphs whose points `gvar` moves), for the expects below.
 # Generated from `tests/fonts/variable/var-outlines.ttf` by `tests/fonts/inline_tables.py`.
 
-glyph_count : U64
-glyph_count = 9
+outlines_glyph_count : U64
+outlines_glyph_count = 9
 
 outlines_loca_format : U64
 outlines_loca_format = 0
@@ -1047,11 +1035,8 @@ outlines_gvar = [
 	[0x83, 0x87],
 ].join_map(|row| row)
 
-long_offsets : Bool
-long_offsets = outlines_loca_format == 1
-
 read_glyf : List(U8), List(U8) -> Try(TableGlyfPoints, List(TableGlyfPoints.Problem))
-read_glyf = |glyf, loca| TableGlyfPoints.read(glyf, loca, long_offsets, glyph_count, outlines_hmtx, long_metrics)
+read_glyf = |glyf, loca| TableGlyfPoints.read(glyf, loca, outlines_loca_format == 1, outlines_glyph_count, outlines_hmtx, long_metrics)
 
 # The fixture's glyph points and `gvar`.
 fixture : {} -> Try({ glyf : TableGlyfPoints, gvar : TableGvar }, List(TableGlyfPoints.Problem))
@@ -1063,41 +1048,31 @@ fixture = |{}| {
 
 # ------------------------------------------------------------ the fixture
 
-# A glyph past the font has no extents, at any location.
-expect
-	match fixture({}) {
-		Ok(f) => {
-			loc = TableGvar.location(f.gvar, [16384, 0])
-			TableGvar.extents(f.glyf, f.gvar, loc, glyph_count) == { x_bearing: 0, y_bearing: 0, width: 0, height: 0 }
-				and TableGvar.extents(f.glyf, f.gvar, TableGvar.location(f.gvar, [0, 0]), 99) == { x_bearing: 0, y_bearing: 0, width: 0, height: 0 }
-		}
-		Err(_) => False
-	}
+## A glyph past the font has no extents at either location.
+expect {
+	f = fixture({})?
+	away = TableGvar.location(f.gvar, [16384, 0])
+	home = TableGvar.location(f.gvar, [0, 0])
+	empty = { x_bearing: 0, y_bearing: 0, width: 0, height: 0 }
+	TableGvar.extents(f.glyf, f.gvar, away, outlines_glyph_count) == empty and TableGvar.extents(f.glyf, f.gvar, home, 99) == empty
+}
 
-# Without gvar, a location away from the default still measures the
-# points (as HarfBuzz does), so comp is shifted by its left phantom point.
-expect
-	match read_glyf(outlines_glyf, outlines_loca) {
-		Ok(glyf) => {
-			loc = TableGvar.location(TableGvar.absent, [100, 0])
-			e = TableGvar.extents(glyf, TableGvar.absent, loc, 3)
-			e == { x_bearing: 55, y_bearing: 700, width: 1408, height: -740 }
-		}
-		Err(_) => False
-	}
+## Away from the default, the left phantom point shifts the composite even without gvar.
+expect {
+	glyf = read_glyf(outlines_glyf, outlines_loca)?
+	loc = TableGvar.location(TableGvar.absent, [100, 0])
+	TableGvar.extents(glyf, TableGvar.absent, loc, 3) == { x_bearing: 55, y_bearing: 700, width: 1408, height: -740 }
+}
 
-# Simple glyph decoding: tri has two contours of 3 and 5 points.
-expect
-	match read_glyf(outlines_glyf, outlines_loca) {
-		Ok(glyf) => {
-			p = TableGlyfPoints.simple_points(glyf, 2)
-			p.ends == [False, False, True, False, False, False, False, True]
-				and p.xs.map(|x| TableVar.f32_round_half_up(x)) == [50, 450, 250, 120, 200, 300, 380, 250]
-				and TableGlyfPoints.point_count(glyf, 3) == 3
-				and TableGlyfPoints.kind_of(glyf, 6) == 0
-		}
-		Err(_) => False
-	}
+## The simple glyph has two contours of three and five points.
+expect {
+	glyf = read_glyf(outlines_glyf, outlines_loca)?
+	p = TableGlyfPoints.simple_points(glyf, 2)
+	p.ends == [False, False, True, False, False, False, False, True]
+		and p.xs.map(|x| TableVar.f32_round_half_up(x)) == [50, 450, 250, 120, 200, 300, 380, 250]
+		and TableGlyfPoints.point_count(glyf, 3) == 3
+		and TableGlyfPoints.kind_of(glyf, 6) == 0
+}
 
 # ------------------------------------------------------------ hand-built glyf
 
@@ -1335,7 +1310,7 @@ sane = |glyf, gvar| {
 	var $ok = True
 	for c in locations {
 		loc = TableGvar.location(gvar, c)
-		for g in 0..<(glyph_count + 2) {
+		for g in 0..<(outlines_glyph_count + 2) {
 			e = TableGvar.extents(glyf, gvar, loc, g)
 			if e != TableGvar.extents(glyf, gvar, loc, g) or e.width < 0 or e.height > 0 or e.x_bearing.abs() > 0x7FFFFFFF or e.y_bearing.abs() > 0x7FFFFFFF {
 				$ok = False
