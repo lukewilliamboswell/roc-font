@@ -30,25 +30,27 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@c554614bc0fe370558c10845ba94e9ef355fe11e
         with:
           cache: 'true'
           cache-workload: docs
 
       # Only the API reference needs a compiler.
       - name: Install the latest Roc nightly
-        uses: lukewilliamboswell/roc-automation/actions/setup-roc-nightly@dd30a5dd576973b6e224db70d96e3e12c96bcc95
+        uses: lukewilliamboswell/roc-automation/actions/setup-roc-nightly@c554614bc0fe370558c10845ba94e9ef355fe11e
 
       - id: renderer
-        uses: lukewilliamboswell/roc-automation/actions/blueprint-tool@dd30a5dd576973b6e224db70d96e3e12c96bcc95
+        uses: lukewilliamboswell/roc-automation/actions/blueprint-tool@c554614bc0fe370558c10845ba94e9ef355fe11e
         with:
           task: docs-path
-          label: roc-docs tools-0.12.0
+          label: roc-docs
 
       - id: docs
-        uses: lukewilliamboswell/roc-automation/actions/build-docs@dd30a5dd576973b6e224db70d96e3e12c96bcc95
+        uses: lukewilliamboswell/roc-automation/actions/build-docs@c554614bc0fe370558c10845ba94e9ef355fe11e
         with:
           renderer-binary: ${{ steps.renderer.outputs.binary }}
+          site-url: https://lukewilliamboswell.github.io/roc-font/
+          repository-url: https://github.com/lukewilliamboswell/roc-font
           pdf-filename: roc-font.pdf
           docs-version: main
           api-entrypoint: package/main.roc

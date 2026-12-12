@@ -38,16 +38,30 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@2b0ffc9c556f465759ca81055bb819c7e15624eb
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@c554614bc0fe370558c10845ba94e9ef355fe11e
         with:
           cache: 'true'
           cache-workload: check
 
       - name: Install the latest Roc nightly
-        uses: lukewilliamboswell/roc-automation/actions/setup-roc-nightly@dd30a5dd576973b6e224db70d96e3e12c96bcc95
+        uses: lukewilliamboswell/roc-automation/actions/setup-roc-nightly@c554614bc0fe370558c10845ba94e9ef355fe11e
 
       - run: blueprint check
 
       - name: Run every check
         # Fuzzing and benchmarks only smoke-test here; full runs are local.
         run: blueprint run check -- --smoke
+
+      # flight.py passes the checkout's temporary directory through to the mirror.
+      - name: Keep roc-star reports, suite databases and failing inputs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: roc-star-evidence
+          path: |
+            .roc-font-tmp/fuzz/runs/
+            .roc-font-tmp/fuzz/crashes/
+            !.roc-font-tmp/fuzz/runs/**/*.shared
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7

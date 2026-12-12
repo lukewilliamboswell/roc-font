@@ -7,9 +7,8 @@ name: Nightly compatibility
 #
 # Every release attaches roc-font-examples-<tag>.zip (built and tested by
 # release.yml with scripts/release_examples.roc): the examples, their recorded
-# output in spec.json, and the release's bundle URL. Before the first final
-# release there is nothing to test, and selection fails saying so. The job
-# is the canonical single call, so the downstream dashboard can verify it.
+# output in spec.json, and the release's bundle URL. Keep the
+# single shared call so the downstream dashboard can verify it.
 #
 # The shared workflow skips prereleases, so release candidates are not
 # tested here; ci.yml's daily schedule checks main, where the next release
@@ -35,7 +34,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: lukewilliamboswell/roc-automation/.github/workflows/nightly-compatibility.yml@ca31a848926b19ec2aed867c481ef691b55aaeb8
+    uses: lukewilliamboswell/roc-automation/.github/workflows/nightly-compatibility.yml@c554614bc0fe370558c10845ba94e9ef355fe11e
     with:
       nightly-tag: ${{ inputs.nightly-tag || '' }}
       release-tag: ${{ inputs.release-tag || '' }}

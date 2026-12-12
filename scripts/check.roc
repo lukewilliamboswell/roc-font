@@ -1,7 +1,7 @@
 #!/usr/bin/env roc-stable
 app [main!] {
 	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	roc: "nightly-2026-11-25-d5a4f1e",
+	roc: "0.1.0",
 }
 
 import cli.Env
@@ -46,7 +46,7 @@ main! = |native_args| {
 		if dep.is_empty() {
 			return Err(CheckFailed("flight phase requires a bundle URL"))
 		}
-		control = Run.command(compiler, ["check", "tests/api/main.roc"], consumer).run!()?
+		control = Run.command("python3", Run.consumer_args(compiler, ["check", "tests/api/main.roc"]), consumer).run!()?
 		if control.status == Exited(0) {
 			return Err(CheckFailed("sentinel package compiled: consumers are not isolated"))
 		}
@@ -84,52 +84,56 @@ step! = |name, ctx| {
 			Run.call!("roc-stable", ["version"], root)
 		}
 		"fmt" => {
-			Run.call!(compiler, ["fmt", "--check", "Blueprint.roc", "package", "fuzz", "tools", "bench", "tests", "examples"], root)?
-			Run.call!("roc-stable", ["fmt", "--check", "scripts"], root)?
-			blueprint = root.join("Blueprint.roc").read_utf8!()?
-			pin = "nightly-2026-11-25-d5a4f1e"
-			if !blueprint.contains("Recipes.roc_nightly(\"${pin}\")") {
-				return Err(CheckFailed("roc-stable compiler pin does not match scripts"))
-			}
-			for path in Run.files!(root.join("scripts"))? {
-				if path.display().ends_with(".roc") {
-					source = path.read_utf8!()?
-					if source.contains("app [") and (!source.starts_with("#!/usr/bin/env roc-stable\n") or !source.contains("roc: \"${pin}\"")) {
-						return Err(CheckFailed("script compiler pin or shebang mismatch: ${path.display()}"))
-					}
-				}
-			}
-			Ok({})
+			Run.call!(
+				"roc-policy",
+				[
+					"check-pins",
+					"--root",
+					".",
+					"--exclude",
+					".roc-font-tmp/**",
+					"--exclude",
+					".claude/**",
+					"--exclude",
+					"tools/oracle/.venv/**",
+				],
+				root,
+			)?
+			Run.call!("roc-stable", ["fmt", "--check", "Blueprint.roc", "scripts"], root)?
+			Run.call!(compiler, ["fmt", "--check", "package", "fuzz", "tools", "bench", "tests", "examples"], root)
 		}
 		"check" => {
 			Run.call!(compiler, ["check", "package/main.roc"], root)?
 			for path in consumer_apps!(consumer)? {
-				Run.call!(compiler, ["check", path].concat(dep), consumer)?
+				Run.consumer!(["check", path].concat(dep), { compiler, cwd: consumer })?
 			}
 			Ok({})
 		}
 		"test" => {
-			Run.call!("roc-stable", ["test", "scripts/check.roc"], root)?
-			Run.call!("roc-stable", ["test", "scripts/release_notes.roc"], root)?
+			for script in ["scripts/check.roc", "scripts/examples.roc", "scripts/release_examples.roc"] {
+				Run.call!("roc-stable", ["test", "--opt=dev", script], root)?
+			}
+			check_release_notes!({ root, work })?
 			Run.call!(compiler, ["test", "--opt=dev", "package/main.roc"].concat(cache), root)?
 			for module_path in ["tests/api/main.roc", "tools/driver/Case.roc", "fuzz/spec/main.roc"] {
-				Run.call!(compiler, ["test", "--opt=dev", module_path].concat(cache).concat(dep), consumer)?
+				Run.consumer!(["test", "--opt=dev", module_path].concat(cache).concat(dep), { compiler, cwd: consumer })?
 			}
 			Ok({})
 		}
 		"fuzz-smoke" => {
-			target_names = if (options.smoke) ["font-read", "font-shape", "font-math"] else []
-			runs = if (options.fuzz_runs != "") ["--runs=${options.fuzz_runs}"] else if (options.smoke) ["--runs=200"] else []
-			adapter!("run_fuzz.py", ["smoke"].concat(target_names).concat(runs), ctx)?
+			# Keep spec evidence even if an ordinary fuzz target failed.
+			smoke = adapter!("run_fuzz.py", CheckOptions.smoke_args(options), ctx)
 			spec_runs = if (options.fuzz_runs == "") [] else ["--runs=${options.fuzz_runs}"]
-			adapter!("run_fuzz.py", ["spec-smoke"].concat(spec_runs), ctx)
+			spec = adapter!("run_fuzz.py", ["spec-smoke"].concat(spec_runs), ctx)
+			smoke?
+			spec
 		}
 		"examples" => Run.call!("roc-stable", ["scripts/examples.roc"].concat(if (options.source) ["--", "--source"] else []), consumer)
 		"conformance" => {
 			adapter!("conformance.py", [], ctx)?
 			Run.call!("python3", ["tests/fonts/math/verify.py"], consumer)
 		}
-		"bench" => adapter!("bench.py", if (options.smoke) ["--quick", "--langs", "roc", "--only", "inter", "--no-allocations", "--repetitions", "1", "--label", "smoke"] else ["--check", "--quick"], ctx)
+		"bench" => adapter!("bench.py", if (options.smoke) ["--quick", "--langs", "roc", "--only", "inter", "--no-allocations", "--repetitions", "1", "--label", "smoke"] else ["--check", "--quick", "--growth"], ctx)
 		"docs" => {
 			out = Run.fresh!(work.join("docs"))?
 			Run.call!(compiler, ["docs", "package/main.roc", "--output=${out.display()}"], root)?
@@ -167,4 +171,38 @@ consumer_apps! : Path => Try(List(Str), _)
 consumer_apps! = |directory| {
 	fuzz = directory.join("fuzz").list!()?
 	Ok(["tests/api/main.roc", "tools/driver/main.roc", "bench/roc/font.roc", "bench/roc/alloc.roc", "bench/roc/workloads.roc", "fuzz/spec/main.roc"].concat(fuzz.keep_if(|p| p.display().ends_with(".roc")).map(|p| "fuzz/${p.filename().map_ok(Path.display) ?? ""}")))
+}
+
+# Exercise the locked renderer with the same title and binding contract as release.yml.
+check_release_notes! : { root : Path, work : Path } => Try({}, _)
+check_release_notes! = |{ root, work }| {
+	source = work.join("notes.adoc")
+	output = work.join("notes.md")
+	args = [
+		"render-notes",
+		source.display(),
+		"--output",
+		output.display(),
+		"--title",
+		"roc-font 1.0.0",
+		"--bind",
+		"package-url=https://example.test/bundle",
+	]
+	source.write_utf8!("= roc-font 1.0.0\n\n[source,roc]\n----\n{package-url}\n----\n")?
+	Run.call!("release-package", args, root)?
+	if output.read_utf8!()? != "```roc\nhttps://example.test/bundle\n```\n" {
+		return Err(CheckFailed("unexpected release notes"))
+	}
+	for invalid in [
+		"= roc-font 1.0.0",
+		"= roc-font 1.0.0\n\n{package-url} {other-url}",
+		"= roc-font 1.0.0\n\n{package-url}\n[source,roc]\n----\ncode",
+		"= roc-font 0.9.0\n\n{package-url}",
+	] {
+		source.write_utf8!(invalid)?
+		if Run.command("release-package", args, root).run!()?.status != Exited(1) {
+			return Err(CheckFailed("expected release-package to reject ${invalid}"))
+		}
+	}
+	Ok({})
 }

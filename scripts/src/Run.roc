@@ -32,6 +32,13 @@ Run := [].{
 		Stdout.line!("+ ${program} ${Str.join_with(args, " ")}")?
 		command(program, args, cwd).call!()
 	}
+	# Only commands compiling consumers need the basic-cli diagnostic check.
+	consumer_args : Str, List(Str) -> List(Str)
+	consumer_args = |compiler, args| ["scripts/roc_consumer.py", compiler].concat(args)
+
+	consumer! : List(Str), { compiler : Str, cwd : Path } => Try({}, _)
+	consumer! = |args, { compiler, cwd }| call!("python3", consumer_args(compiler, args), cwd)
+
 	files! : Path => Try(List(Path), _)
 	files! = |directory| {
 		var $files = []
@@ -57,4 +64,10 @@ Run := [].{
 		url = Env.var_str!("ROC_FONT_BUNDLE_URL") ?? ""
 		if (url == "") [] else ["--replace-dep", "./package/main.roc", url]
 	}
+}
+
+## Preserve the compiler path and the served dependency as separate arguments.
+expect {
+	args = ["check", "tests/api/main.roc", "--replace-dep", "./package/main.roc", "http://127.0.0.1/test.tar.zst"]
+	Run.consumer_args("tool path/roc", args) == ["scripts/roc_consumer.py", "tool path/roc"].concat(args)
 }
