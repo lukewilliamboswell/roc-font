@@ -521,7 +521,7 @@ live in a separate test-only package, `tests/support/` (module
 app [target] {
 	build: "../tests/support/main.roc",
 	font: "../package/main.roc",
-	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst",
 }
 
 import star.Star
@@ -592,7 +592,7 @@ crashes/<target>/<sha256> harvested failure inputs
 ----
 
 The fuzz suites, spec app and benchmarks use the published roc-star
-0.9.0-rc1 bundle. `check-pin` verifies every app declares the same release
+0.10.0 bundle. `check-pin` verifies every app declares the same release
 URL. Run reports record the release version and archive SHA-256 from
 `scripts/run_fuzz.py`. Update the app headers, version and digest together
 when changing the pin.

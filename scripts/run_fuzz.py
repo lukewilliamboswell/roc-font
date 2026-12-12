@@ -62,9 +62,9 @@ TMP_ROOT = Path(os.environ.get("ROC_FONT_TMPDIR", ROOT / ".roc-font-tmp")).resol
 WORK_ROOT = TMP_ROOT / "fuzz"
 
 # The published roc-star bundle every suite and workload must declare.
-ROC_STAR_RELEASE = "0.9.0-rc1"
-ROC_STAR_URL = "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst"
-ROC_STAR_SHA256 = "b14963b02642ba07638876f10a590c19f0a758dac93528ecb72a9773dbba63a6"
+ROC_STAR_RELEASE = "0.10.0"
+ROC_STAR_URL = "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst"
+ROC_STAR_SHA256 = "bf21eefded900c498ec7f57747d5677945eb7962887f0917b776ed1a697fbb28"
 
 
 PLATFORM_RE = re.compile(r'platform\s+"([^"]+)"')
