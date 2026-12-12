@@ -84,3 +84,21 @@ expect {
 		_ => False
 	}
 }
+
+## fuzz regression: font-ots. The default language offset points beyond
+## the layout table. Report the field in the script.
+expect {
+	layout = FontBuild.layout("latn", [], [])
+	broken = FontBuild.patch(layout, 18, FontBuild.u16(0xFF04))
+	["GSUB", "GPOS"].all(
+		|table| {
+			file = FontBuild.file([{ tag: table, data: broken }].concat(FontBuild.basic))
+			[True, False].all(
+				|strict| match Font.from_bytes(file, Font.ReadOptions.{ strict }) {
+					Err(problems) => problems == [BadTable({ table, offset: 108 + 18 })]
+					Ok(_) => False
+				},
+			)
+		},
+	)
+}

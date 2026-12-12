@@ -6,12 +6,16 @@ GposHeaderDiagnostics := {}.{
 	check : {} -> Bool
 	check = |_| {
 		empty = FontBuild.pack([U32(0x00010000), Ref([0, 0]), Ref([0, 0]), Ref([0, 0])])
-		outside = FontBuild.patch(empty, 6, FontBuild.u16(65535))
+		# An invalid offset names its own field. A truncated list still
+		# starts inside the table, so the diagnostic names the list.
+		outside = |at| FontBuild.patch(empty, at, FontBuild.u16(65535))
+		truncated = FontBuild.patch(empty, 6, FontBuild.u16(15))
 		[Healthy, MissingHhea, MissingMaxp].all(
 			|header|
 				agrees(header, empty, Absent)
 					and agrees(header, empty.take_first(8), Present(0))
-					and agrees(header, outside, Present(65535)),
+					and agrees(header, truncated, Present(15))
+					and [4, 6, 8].all(|at| agrees(header, outside(at), Present(at))),
 		)
 	}
 }
