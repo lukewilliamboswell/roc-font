@@ -149,6 +149,8 @@ model = |max_letters| {
 
 # All 0–5 letter strings over A, B and C, for the three second-record
 # choices. The recipe choice itself is one action.
+
+## Pair cursors exhaust the bounded histories and reach every goal.
 expect {
 	report = Model.explore(search.machine, { depth: search.depth, key: |state| state })
 	if (report.verdict, report.states, report.steps, report.depth, report.reached.len()) != (Holds(Exhausted), 1093, 1092, 6, 5) {

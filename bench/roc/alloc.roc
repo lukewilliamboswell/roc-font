@@ -12,7 +12,7 @@ import FontBench
 ## once inside Star.measure!, and then crashes on purpose to report
 ## the counts. The harness uses the native runner's raw single-input mode
 ## (no exploration), so large benchmark fonts are not limited by the quality
-## supervisor's 1 MiB corpus bound. Exit 77 and this exact marker are required.
+## supervisor's 2 MiB corpus bound. Exit 77 and this exact marker are required.
 ##
 ## `allocations` counts every roc_alloc and roc_realloc the operation made.
 ## `leaked` is how many of them were still live after the operation's result

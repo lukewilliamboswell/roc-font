@@ -130,6 +130,8 @@ model = |max_letters| {
 
 # Every string of 0 to 5 letters of this alphabet, with each of the four
 # recipes. Choose contributes one action to the maximum depth.
+
+## Lookup order covers every bounded history and reaches every goal.
 expect {
 	report = Model.explore(search.machine, { depth: search.depth, key: |state| state })
 	if (report.verdict, report.states, report.steps, report.depth, report.reached.len()) != (Holds(Exhausted), 1457, 1456, 6, 5) {

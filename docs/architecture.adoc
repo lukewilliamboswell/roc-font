@@ -3,12 +3,10 @@
 :toclevels: 2
 :sectanchors:
 
-This document describes the architecture roc-font is moving towards and,
-above all, *why*. It is the enduring design: what a finished roc-font looks
-like and the reasons behind each choice. Day-to-day rules for contributors
-are in `AGENTS.md`. Use GitHub issues for open work.
-When evidence changes a decision here, change this document in the same
-commit and say what the evidence was.
+This document explains how roc-font reads and shapes text, where the
+library stops and how we check its results. See `AGENTS.md` for contributor
+rules and GitHub issues for open work. When evidence changes a design
+decision, record the reason here in the same commit.
 
 Section numbers are stable references. Cite them as "architecture §4.2".
 
@@ -863,29 +861,23 @@ The same corpus seeds the fuzz targets.
 
 === 7.3 Fuzzing
 
-Every reading or shaping stage has a roc-star target asserting its
-contract: totality, determinism, finite output, bounded growth, index
-alignment and clusters in range. Allocation is checked with
-`Star.measure!` at two sizes against a linear bound, and leaks with
-`Star.expect_no_leaks!`.
+After a successful read, every query and shaping call must terminate and
+produce finite, index-aligned results. Whole-font targets check this on real
+and mutated bytes. Narrow targets isolate one feature, such as class kerning,
+and vary its size while holding the query fixed. They check allocation
+calls, requested bytes, peak memory growth and leaks separately.
 
-Whole-pipeline targets say *that* reading or shaping scales badly; they
-cannot say *where*. So each hot feature also gets a narrow target: the
-fuzzer's input chooses the contents of a font or run that exercises only
-that feature (one cmap format, a coverage table, a class definition, one
-lookup type, pair kerning, an item variation store), built at two or more
-sizes, and the target asserts allocation growth across sizes within a
-linear (or, for lookups, constant) bound. A regression then fails in the
-target named after its cause. The shaper's nested-list reference counting
-cost is the kind of problem these isolate early.
+The specification suite tests the decisions that can still go wrong when
+all those properties hold. It checks integer laws with certified proofs,
+explores bounded histories with exact state keys and compares longer runs
+against independent models. The Inter target assembles Latin phrases from
+HarfBuzz checkpoints and adjusts clusters by the preceding UTF-8 byte count.
 
-A differential target shapes fuzzed text on corpus
-fonts and compares with recorded HarfBuzz output. Every crash is distilled
-into a permanent `## fuzz regression:` expect. The smoke run (fixed seed,
-seeds-only corpus) is deterministic and part of `scripts/check.roc`.
-`scripts/run_fuzz.py` checks that every suite declares the pinned roc-star
-release URL and records the release version and archive digest in reports.
-Details are in `docs/fuzzing.adoc`.
+`scripts/check.roc` runs the smoke checks against the served bundle.
+`scripts/run_fuzz.py` checks the roc-star release URL and records the
+platform digest, compiler and revision in the fuzz reports. Keep a small
+`## fuzz regression:` expect for every failure. See
+xref:fuzzing.adoc[Fuzzing roc-font] for the commands and evidence.
 
 [#performance]
 == 8 Performance by construction
@@ -925,31 +917,21 @@ a manifest so results are comparable across machines and runs.
 
 === 9.2 Ratchets
 
-Allocation counts and leaked allocations of a Roc operation are
-deterministic for a given compiler and input (verified across runs). They
-are recorded per case in `bench/baseline.json` and ratchet. Requested bytes
-and peak live bytes are the next figures to ratchet; they need counters
-added to the roc-star host (its allocator already keeps a size header),
-since the binaries are statically linked and malloc cannot be intercepted.
-The ratchet:
-
-* an increase fails the check;
-* a decrease fails until the baseline is updated, so improvements are
-  locked in rather than lost;
-* updating the baseline is an explicit command whose diff appears in review,
-  with the compiler version recorded.
+For a fixed compiler and input, `bench/baseline.json` records allocation
+and reallocation calls, requested bytes, peak live bytes and leaks. The
+check fails when a figure rises or falls. Review a change in either
+direction and record the new counts explicitly so a later regression
+cannot undo an improvement.
 
 A new case, a changed input hash, or a change in whether a font is accepted
 also fails the check, so the baseline always describes exactly the inputs
 measured.
 
-Elapsed time is not deterministic, so it does not ratchet in absolute terms.
-It is compared as a ratio against the reference implementations measured in
-the same run on the same machine, with a tolerance; a ratio that worsens
-beyond the tolerance fails the full benchmark run. On a shared machine batch
-spreads reach 20–100 %, so ratios are recorded only on an idle or dedicated
-machine and judged per operation (geometric mean over its cases), not per
-case.
+The full timing run compares each case with reference implementations
+measured on the same machine in the same run. A ratio that worsens beyond
+its recorded tolerance fails the check. The report also gives a geometric
+mean by operation. Record ratios on an idle machine because contention can
+change the relative times.
 
 === 9.3 Comparison implementations
 

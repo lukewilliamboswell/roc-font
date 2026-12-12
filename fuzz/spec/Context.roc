@@ -131,6 +131,8 @@ model = |max_letters| {
 }
 
 # All 0–6 letter strings of the three letters, with each edit order.
+
+## Contextual substitutions exhaust the bounded histories and reach every goal.
 expect {
 	report = Model.explore(search.machine, { depth: search.depth, key: |state| state })
 	if (report.verdict, report.states, report.steps, report.depth, report.reached.len()) != (Holds(Exhausted), 2187, 2186, 7, 4) {

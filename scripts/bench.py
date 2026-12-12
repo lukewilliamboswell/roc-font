@@ -512,11 +512,13 @@ class Builder:
             return False
         data = json.loads(report.read_text())
         workloads = [w for w in data["workloads"] if w["kind"] == "workload"]
-        if data["instrumented"] or not workloads:
+        scenarios = [w for w in data["workloads"] if w["kind"] == "scenario"]
+        if data["instrumented"] or len(workloads) != 12 or len(scenarios) != 5:
+            self.log("expected a plain build with 12 sized workloads and 5 scenarios")
             return False
         for workload in workloads:
             ceiling = workload.get("max_growth") or {}
-            if not ceiling.get("judged") or ceiling["over"] or len(workload["cases"]) < 3:
+            if not ceiling.get("judged") or ceiling["over"] or len(workload["cases"]) != 5:
                 self.log(f"inconclusive or exceeded ceiling for {workload['name']}: {ceiling}")
                 return False
         self.log(f"growth: {len(workloads)} ceilings passed ({data['headline']}); see {report}")
@@ -713,7 +715,7 @@ ALLOC_PATTERN = re.compile(r"ALLOCATION_DIAGNOSTIC allocations=(\d+) leaked=(\d+
 
 def count_allocations(binary: Path, path: Path, timeout: float) -> dict:
     # Raw single-input execution performs no mutation and admits large fonts;
-    # the supervised quality commands intentionally cap corpus inputs at 1 MiB.
+    # the supervised quality commands intentionally cap corpus inputs at 2 MiB.
     try:
         result = subprocess.run([str(binary), "raw", "-seed=1", "-runs=1", str(path)],
                                 capture_output=True, text=True, timeout=timeout)

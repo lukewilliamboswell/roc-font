@@ -1,33 +1,32 @@
 [#benchmarking]
 = Benchmarks
 
-This chapter is for contributors who want to measure a change, add a
-benchmark or understand why `scripts/bench.py --check` failed. It covers the
-harness, the inputs, the allocation ratchet, the comparison programs and how
-to read a report. The policy behind it is in
-xref:architecture.adoc#benchmarks[architecture §9].
+Run the allocation check before changing a hot path. Keep the report
+under a separate label so you can repeat the same cases after the change.
+See xref:architecture.adoc#benchmarks[architecture §9] for the policy.
 
 == Run the benchmarks
 
-You need the latest Roc nightly, as CI uses. Point `ROC` at it; the harness falls back to `roc` on
-`PATH`, and warns when that is a debug build of the compiler. A C compiler
-with `pkg-config` and HarfBuzz headers, Rust (cargo) and Python with
-fontTools are optional: a missing toolchain is skipped and named in the
-report. fontTools is also what generates the adversarial fonts.
+Use the latest Roc nightly on `PATH` or set `ROC` to its executable.
+Install the pinned fontTools and uharfbuzz from
+`tools/oracle/requirements.txt` to generate the adversarial fonts.
+For comparison runs the harness looks for a C compiler, pkg-config and
+HarfBuzz headers, Cargo and Python with fontTools. The report names
+missing comparators.
 
 [source,console]
 ----
-$ export ROC=~/roc_nightly-linux_x86_64-2026-10-24-f6c6cfb/roc
-$ python3 scripts/bench.py --check            # allocation ratchet, about 15 seconds
-$ python3 scripts/bench.py --quick            # timing smoke run, under a minute
-$ python3 scripts/bench.py                    # full timing comparison, a few minutes
+$ python3 scripts/bench.py --check --label before
+$ python3 scripts/bench.py --check --growth
+$ python3 scripts/bench.py --quick
+$ python3 scripts/bench.py
 ----
 
-`--check` builds only the allocation diagnostic, replays every case once and
-compares the counts with `bench/baseline.json`. Run it before sending a
-change to `package/`. `--quick` times every case except the large texts,
-with three short batches; use it to see that everything builds and runs, not
-to quote numbers. The full run uses seven batches of about 200 ms.
+`--check` replays each case once and compares its allocation figures with
+`bench/baseline.json`. Add `--growth` to check the native workload
+ceilings. `--quick` times all but the largest texts in three short
+batches. Use it to check that the programs run. For timing comparisons
+use the full run, which measures seven batches of about 200 ms.
 
 Narrow a run with these options:
 
@@ -123,12 +122,10 @@ Fonts::
   Where `tests/corpus.json` lists a SHA-256 for a file, a file that does not
   match is skipped. These cases are marked optional in the baseline.
 
-The adversarial fonts use fixed recipes and timestamps. Use the pinned
-fontTools and uharfbuzz from `tools/oracle/requirements.txt` to reproduce
-the baseline inputs. fontTools uses uharfbuzz to pack the generated layout
-tables when available. If the ratchet reports `input-changed` for a
-generated font, rerun with both pins to reproduce the baseline input
-before comparing allocation measurements.
+The recipes fix the timestamps. fontTools uses uharfbuzz to pack layout
+tables. Without the repacker the bytes can change, so the harness skips
+generation and the ratchet reports missing required cases. Install both
+pins before updating the baseline.
 
 Texts:: Generated from a random number generator seeded by the text's name,
 so the bytes are identical everywhere. `words-small`, `words-medium` and
@@ -149,23 +146,22 @@ time and allocations (architecture §9.4).
 
 == Allocation ratchet
 
-`bench/roc/alloc.roc` is a roc-star app built with `roc build --fuzz`. It
-replays one case file, runs the operation once inside
-`Star.measure!`, and crashes on purpose to print its counts, so exit
-code 77 is the expected result:
+The harness builds `bench/roc/alloc.roc` with `roc build --fuzz --opt=speed`
+and passes one fixed case to the native runner's `raw` command. The app
+prepares the input, measures one operation and its checksum with
+`Star.measure!`, then deliberately exits through a crash. The harness
+requires exit code 77 and the `ALLOCATION_DIAGNOSTIC` marker.
 
-----
-ALLOCATION_DIAGNOSTIC allocations=5396 leaked=0 result=ok checksum=4985
-----
+`allocations`:: Calls to allocate or reallocate. Each request counts once.
+`requested_bytes`:: Total bytes requested during the operation, including reallocations.
+`peak_live_bytes`:: Maximum live storage, including the input and prepared
+data held at entry.
+`leaked`:: Increase in the number of live allocations after the operation
+returns a scalar checksum. This should be zero.
 
-`allocations`:: Every `roc_alloc` and `roc_realloc` the operation made. A
-reallocation counts as one.
-`leaked`:: How many allocations were still live after the operation
-returned its checksum, which holds none. It should always be 0.
-
-Both are deterministic for one compiler and one input; two runs give
-identical numbers. `bench/baseline.json` records them per case with the case
-file's SHA-256 and the compiler version, and `--check` compares exactly:
+For a given compiler and case file these figures are deterministic.
+The baseline records the compiler and case SHA-256. The following rules
+apply to `--check`.
 
 * an *increase* fails as a `regression`;
 * a *decrease* fails as an `improvement` until it is locked in;
@@ -200,18 +196,6 @@ written with sorted keys and a fixed layout, and holds no dates, so the diff
 shows exactly which counts moved; explain them in the review. Updating with
 `--only` or `--ops` changes only the cases measured. Updating in a checkout
 without the corpus keeps the corpus cases already recorded.
-
-roc-star exposes named measurement scopes with allocation and
-reallocation calls, requested bytes, live bytes and peak live bytes. The
-benchmark diagnostic sums `stats.allocs` and `stats.reallocs` for the existing
-call-count ratchet, and separately ratchets `requested_bytes` and
-`peak_live_bytes`. The result checksum stays inside the measured operation.
-Measurements run one fixed input through the native runner's `raw` interface,
-without mutation, so the quality supervisor's 1 MiB limit does not exclude
-large benchmark fonts. Peak live bytes include inputs and prepared data
-retained at scope entry; requested bytes count only the measured operation.
-Narrow fuzz targets retain their allocation-growth
-assertions using the same counters.
 
 == Time ratios
 
@@ -307,26 +291,30 @@ doubling sizes of the quantity its cost depends on:
   shaping 64 of its characters with a plan; and listing its code points;
 * on the shipped sans, looking up 1024 to 16384 characters, measuring the
   extents of as many glyphs, shaping as many bytes of text with a plan or
-  through `Font.width`, and shaping 16 to 256 labels, planning each.
+  through `Font.width`, and shaping 16 to 256 labels with either a fresh
+  plan for each label or one plan shared across all labels.
 
 Scenarios read the shipped sans and serif and the Inter metrics fixture,
 plan the shipped sans, and shape a paragraph with the shipped serif.
 
-Build the app against the served bundle, without `--fuzz` and with debug
-information, to a fresh path (macOS can kill a binary rebuilt in place), and
-run `bench`:
+The full `blueprint run check` runs `python3 scripts/bench.py --check --growth`.
+It builds the served bundle consumer with `--opt=speed --debug` and no
+fuzz instrumentation. It runs all 12 workloads at five sizes and five
+fixed scenarios with `--no-cpu --max-runs=500`. A missing judgment or an
+exceeded ceiling fails the check. See
+`.roc-font-tmp/bench/check/growth/bench.json` for individual measurements.
+
+For a profile, build to a fresh path and run the workload of interest.
 
 [source,console]
 ----
-$ python3 -I scripts/flight.py -- sh -c 'roc build --debug \
+$ mkdir -p .roc-font-tmp/workloads
+$ python3 -I scripts/flight.py -- sh -c 'roc build --opt=speed --debug \
     --replace-dep ./package/main.roc "$ROC_FONT_BUNDLE_URL" \
     bench/roc/workloads.roc --output=.roc-font-tmp/workloads/bin-1'
 $ .roc-font-tmp/workloads/bin-1 bench --output=.roc-font-tmp/workloads/report
 $ .roc-font-tmp/workloads/bin-1 bench 'shape n bytes of text with a plan' --agent
 ----
-
-Without `flight.py` and `--replace-dep` the build compiles `package/`
-directly: quicker while iterating on a change, but not what ships.
 
 `bench` reports instructions, time and allocations per case, fits each
 against the size, and names the functions that carry any growth. Compare
@@ -343,7 +331,7 @@ and lenient reading would drop them without saying so.
 
 `bench` runs on Apple Silicon macOS and Linux x86-64. Linux reports
 instructions and cycles when the kernel allows access to performance
-counters. `scripts/check.roc` type-checks the app.
+counters.
 
 == Add a benchmark
 
@@ -356,7 +344,7 @@ counters. `scripts/check.roc` type-checks the app.
   `run` in `bench/roc/FontBench.roc` (both the timing driver
   `bench/roc/font.roc` and `bench/roc/alloc.roc` share it), give it cases
   at three sizes, and add it to every comparator that has an equivalent.
-* *A public API change:* only `bench/roc/FontBench.roc` calls the package.
+* *A public API change:* check both `bench/roc/FontBench.roc` and `bench/roc/workloads.roc`.
 
 The Roc programs name the package as `../../package/main.roc`, so they see
 only its public API, and nothing under `bench/` is reachable from
@@ -380,7 +368,7 @@ implementation, the allocation records and the ratchet findings.
 [source,console]
 ----
 $ .roc-font-tmp/bench/full/bin/roc-font 100 < .roc-font-tmp/bench/full/cases/inter__shape__words-medium.case
-$ .roc-font-tmp/bench/full/bin/roc-alloc replay .roc-font-tmp/bench/full/cases/inter__read.case
+$ .roc-font-tmp/bench/full/bin/roc-alloc raw -seed=1 -runs=1 .roc-font-tmp/bench/full/cases/inter__read.case
 ----
 `logs/`:: Build output.
 
