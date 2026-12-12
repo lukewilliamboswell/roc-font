@@ -55,7 +55,7 @@ Sorted :: {}.{
 	}
 
 	## The values in increasing order: in place by insertion for short
-	## lists (at most 64 values, a few hundred moves), by `merge_sort` for
+	## lists (at most 64 values, at most 2016 shifts), by `merge_sort` for
 	## longer ones.
 	sort : List(U64) -> List(U64)
 	sort = |values| {
@@ -114,23 +114,33 @@ Sorted :: {}.{
 	}
 }
 
-# ----------------------------------------------------------------------
+## Empty and singleton inputs keep their contents.
+expect [Sorted.unique([]), Sorted.unique([7])] == [[], [7]]
 
-# Tests. Top-level expects and helpers are not part of the module's API.
-# Run with `roc test package/Sorted.roc`.
+## Both monotone paths discard adjacent duplicates.
+expect {
+	Sorted.unique([1, 1, 2, 5, 5, 5]) == [1, 2, 5] and
+		Sorted.unique([9, 9, 4, 0, 0]) == [0, 4, 9] and
+			Sorted.unique([5, 5, 5]) == [5]
+}
 
-expect Sorted.unique([]) == []
-expect Sorted.unique([7]) == [7]
-expect Sorted.unique([1, 1, 2, 5, 5, 5]) == [1, 2, 5]
-expect Sorted.unique([9, 9, 4, 0, 0]) == [0, 4, 9]
+## Equal values in separate merge runs collapse to one.
 expect Sorted.unique([3, 1, 2, 3, 0, 9, 1, 8, 2]) == [0, 1, 2, 3, 8, 9]
-expect Sorted.unique([5, 5, 5]) == [5]
+
+## An odd final run can hold the middle value.
 expect Sorted.unique([2, 1, 3]) == [1, 2, 3]
 
-# `sort` by insertion (short lists) and by merging (long ones) agree.
-expect Sorted.sort([]) == []
-expect Sorted.sort([3, 1, 2, 3, 0]) == [0, 1, 2, 3, 3]
+## Sorting preserves multiplicity.
+expect [Sorted.sort([]), Sorted.sort([3, 1, 2, 3, 0])] == [[], [0, 1, 2, 3, 3]]
+
+## Multiplication by 17 permutes each of these sizes. Check both sides of
+## the insertion sort cutoff and a longer merge with an incomplete run.
 expect {
-	long = List.repeat(0, 200).map_with_index(|_, i| (i * 7919) % 211)
-	Sorted.sort(long) == Sorted.merge_sort(long) and Sorted.sort(long.take_first(64)) == Sorted.merge_sort(long.take_first(64))
+	[64.U64, 65, 200].all(
+		|size| {
+			ordered = List.repeat(0.U64, size).map_with_index(|_, i| i)
+			shuffled = ordered.map(|i| (i * 17) % size)
+			Sorted.sort(shuffled) == ordered and Sorted.merge_sort(shuffled) == ordered
+		},
+	)
 }

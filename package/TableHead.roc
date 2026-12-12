@@ -4,9 +4,8 @@ import Bytes
 ## The font header (`head`): the size of the em square in font units, and
 ## whether `loca` holds long (32-bit) or short (16-bit) offsets.
 ##
-## Internal. The table is checked as OTS 9.3.0 checks it
-## (`ots/src/head.cc`, `OpenTypeHEAD::Parse`), and refused for the first
-## problem in OTS's order:
+## Report the first failing check in OTS 9.3.0 order
+## (`ots/src/head.cc`, `OpenTypeHEAD::Parse`).
 ##
 ## - a major version other than 1 (offset 0, head.cc lines 23-25);
 ## - a magic number other than `0x5F0F3CF5` (offset 12, lines 32-35);

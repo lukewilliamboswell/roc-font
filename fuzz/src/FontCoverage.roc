@@ -1,52 +1,48 @@
+import FontRead
 import star.Fuzz
 import star.Star
 import font.Font
 import build.FontBuild
 
-## Coverage tables and class definitions, through the two lookups that
-## lean on them hardest: a single substitution (`liga`) over a coverage
-## table, and pair kerning by class (`GPOS` pair adjustment format 2,
-## `kern`) over the same coverage and two class definitions. The first
-## input byte picks the formats: bit 0 the coverage format (1 or 2), bit 1
-## the substitution format (a delta or a list), bits 2 and 3 the formats of
-## the first and second class definitions, and bits 4 and 5 how many
-## classes they use. Every further byte chooses a run of covered glyphs
-## (its distance from the last run and its length), the kerning values and
-## the text. The same choices build a font at two sizes, 2 and 16 copies of
-## the runs; the text uses glyphs both fonts have.
-##
-## Contract: both fonts read; with kerning off, the glyphs are the text's
-## glyphs with exactly the covered ones substituted as the recipe says;
-## with ligatures off, the glyphs are the text's and the width is the sum
-## of the advances plus the class kerning of every adjacent pair whose
-## first glyph is covered; runs are index-aligned with clusters in range
-## and in order, and deterministic. Reading the larger font takes at most
-## `10 × small + 256` allocations (linear), shaping the same text with a
-## plan costs no more allocations in the larger font (constant per call),
-## and nothing leaks.
+## Bit 0 selects coverage format 2, bit 1 an explicit substitution
+## list, bits 2 and 3 class definition format 2, and bits 4 and 5 an
+## extra class. The remaining bytes choose runs, kerning and text.
+## Check single substitution and class kerning separately, then check
+## that planned kerning uses the substituted glyphs.
 test! : List(U8) => Fuzz.Outcome
 test! = |bytes| {
 	choice = bytes.first() ?? 0
 	picks = bytes.drop_first(1).take_first(32)
-	small = recipe(choice, picks, 2)
-	large = recipe(choice, picks, 16)
-	text = text_of(small, picks)
-	small_font = check!(small, text)
-	large_font = check!(large, text)
+	small = recipe({ choice, picks, copies: 2 })
+	large = recipe({ choice, picks, copies: 16 })
 	small_read = Star.measure!("small-read", || Font.from_bytes(small.file, Font.ReadOptions.{}))
 	large_read = Star.measure!("large-read", || Font.from_bytes(large.file, Font.ReadOptions.{}))
 	Star.expect_no_leaks!(|| Font.from_bytes(large.file, Font.ReadOptions.{}))
-	if (large_read.stats.allocs + large_read.stats.reallocs) > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
-		crash "reading coverage 8 times larger took ${(large_read.stats.allocs + large_read.stats.reallocs).to_str()} allocations, against ${(small_read.stats.allocs + small_read.stats.reallocs).to_str()}"
-	}
+	FontRead.check_read_cost!("coverage", { small: small_read.stats, large: large_read.stats })
+	input = text_of(small, picks)
+	text = input.text
+	small_checked = check!(small, input)
+	large_checked = check!(large, input)
+	small_font = small_checked.font
+	large_font = large_checked.font
 	small_plan = Font.plan(small_font, Font.ShapeOptions.{})
 	large_plan = Font.plan(large_font, Font.ShapeOptions.{})
 	small_shape = Star.measure!("small-shape", || Font.shape_planned(small_font, small_plan, text))
 	large_shape = Star.measure!("large-shape", || Font.shape_planned(large_font, large_plan, text))
 	Star.expect_no_leaks!(|| Font.shape_planned(large_font, large_plan, text))
-	if (large_shape.stats.allocs + large_shape.stats.reallocs) > (small_shape.stats.allocs + small_shape.stats.reallocs) + 8 {
-		crash "shaping one text with coverage 8 times larger took ${(large_shape.stats.allocs + large_shape.stats.reallocs).to_str()} allocations, against ${(small_shape.stats.allocs + small_shape.stats.reallocs).to_str()}"
+	# Keep the fonts and plans live through both measurements.
+	for pair in [{ font: small_font, plan: small_plan, run: small_shape.value }, { font: large_font, plan: large_plan, run: large_shape.value }] {
+		if Font.shape_planned(pair.font, pair.plan, text) != pair.run {
+			crash "repeating a planned run changed its result"
+		}
 	}
+	base = small_shape.stats
+	used = large_shape.stats
+	if used.allocs + used.reallocs > base.allocs + base.reallocs + 8 or used.requested_bytes > base.requested_bytes or used.peak_live_bytes - used.entry_live_bytes > base.peak_live_bytes - base.entry_live_bytes {
+		crash "larger coverage increased shaping costs ${Str.inspect({ base, used })}"
+	}
+	check_positions!(small, { run: small_shape.value, glyphs: small_checked.substituted, kerning: Enabled })
+	check_positions!(large, { run: large_shape.value, glyphs: large_checked.substituted, kerning: Enabled })
 	Fuzz.keep
 }
 
@@ -54,14 +50,14 @@ test! = |bytes| {
 ## coverage order) with their substitutes, the class of each covered glyph
 ## (first) and of each glyph that may follow (second), and the kerning
 ## value of every pair of classes, row by row.
-Built : { file : List(U8), glyphs : U64, covered : List(U64), substitutes : List(U64), first : List({ glyph : U64, class : U64 }), second : List({ glyph : U64, class : U64 }), height : U64, width : U64, values : List(I64) }
+Built : { file : List(U8), glyphs : U64, covered : List(U64), substitutes : List(U64), first : List({ glyph : U64, class : U64 }), second : List({ glyph : U64, class : U64 }), width : U64, values : List(I64) }
 
 pick : List(U8), U64 -> U64
 pick = |bytes, i| if (bytes.is_empty()) 0 else (bytes.get(i % bytes.len()) ?? 0).to_u64()
 
 ## Runs of glyphs from 1: distance from the last run, length.
-runs_of : List(U8), U64, U64 -> List({ first : U64, last : U64 })
-runs_of = |picks, copies, salt| {
+runs_of : List(U8), { copies : U64, salt : U64 } -> List({ first : U64, last : U64 })
+runs_of = |picks, { copies, salt }| {
 	var $out = []
 	var $next = 1
 	for j in 0..<(picks.len().max(1) * copies) {
@@ -74,10 +70,10 @@ runs_of = |picks, copies, salt| {
 	$out
 }
 
-recipe : U8, List(U8), U64 -> Built
-recipe = |choice, picks, copies| {
-	runs = runs_of(picks, copies, 0)
-	seconds = runs_of(picks, copies, 5)
+recipe : { choice : U8, picks : List(U8), copies : U64 } -> Built
+recipe = |{ choice, picks, copies }| {
+	runs = runs_of(picks, { copies, salt: 0 })
+	seconds = runs_of(picks, { copies, salt: 5 })
 	covered = runs.join_map(|r| FontBuild.counting(r.last - r.first + 1).map(|t| r.first + t))
 	top = (covered.last() ?? 0).max((seconds.last() ?? { first: 0, last: 0 }).last)
 	glyphs = top + 32
@@ -97,7 +93,7 @@ recipe = |choice, picks, copies| {
 	gpos = FontBuild.layout("latn", [{ tag: "kern", lookups: [0] }], [{ kind: 2, subtables: [pairs] }])
 	characters = FontBuild.cmap([{ system: 3, encoding: 10, subtable: FontBuild.cmap12([{ first: 0xE000, last: 0xE000 + glyphs - 1, glyph: 0 }]) }])
 	file = FontBuild.glyphs_font(advances(glyphs), characters, [{ tag: "GSUB", data: gsub }, { tag: "GPOS", data: gpos }])
-	{ file, glyphs, covered, substitutes, first, second, height, width, values }
+	{ file, glyphs, covered, substitutes, first, second, width, values }
 }
 
 advances : U64 -> List(U64)
@@ -109,7 +105,7 @@ expand : List({ first : U64, last : U64 }), (U64 -> U64) -> List({ glyph : U64, 
 expand = |runs, class_at| {
 	var $out = []
 	for i in 0..<runs.len() {
-		r = runs.get(i) ?? { first: 0, last: 0 }
+		r = runs.get(i) ?? crash "expand lost a run"
 		for g in r.first..=r.last {
 			$out = $out.append({ glyph: g, class: class_at(i) })
 		}
@@ -138,6 +134,7 @@ classes = |ranges, members|
 		start = (members.first() ?? { glyph: 0, class: 0 }).glyph
 		end = (members.last() ?? { glyph: 0, class: 0 }).glyph
 		var $array = List.repeat(0, if (members.is_empty()) 0 else end - start + 1)
+		# The first and last members bound the class array.
 		for m in members {
 			$array = $array.set(m.glyph - start, m.class) ?? []
 		}
@@ -145,11 +142,16 @@ classes = |ranges, members|
 	}
 
 class_of : List({ glyph : U64, class : U64 }), U64 -> U64
-class_of = |members, glyph| (members.keep_if(|m| m.glyph == glyph).first() ?? { glyph, class: 0 }).class
+class_of = |members, glyph| match members.find_first(|m| m.glyph == glyph) {
+	Ok(member) => member.class
+	Err(_) => 0
+}
 
 ## The text: up to 24 glyphs of the smaller font (covered, following, or
 ## neither), as private-use characters.
-text_of : Built, List(U8) -> Str
+Input : { text : Str, glyphs : List(U32) }
+
+text_of : Built, List(U8) -> Input
 text_of = |built, picks| {
 	n = picks.len().min(24)
 	glyphs = FontBuild.counting(n).map(
@@ -162,80 +164,76 @@ text_of = |built, picks| {
 			}
 		},
 	)
-	Str.from_utf8_lossy(glyphs.join_map(|g| utf8(0xE000 + g)))
-}
-
-utf8 : U64 -> List(U8)
-utf8 = |cp|
-	if cp < 0x10000 {
-		[(0xE0 + cp.shr_zf_wrap(12)).to_u8_wrap(), (0x80 + cp.shr_zf_wrap(6).bitwise_and(0x3F)).to_u8_wrap(), (0x80 + cp.bitwise_and(0x3F)).to_u8_wrap()]
-	} else {
-		[(0xF0 + cp.shr_zf_wrap(18)).to_u8_wrap(), (0x80 + cp.shr_zf_wrap(12).bitwise_and(0x3F)).to_u8_wrap(), (0x80 + cp.shr_zf_wrap(6).bitwise_and(0x3F)).to_u8_wrap(), (0x80 + cp.bitwise_and(0x3F)).to_u8_wrap()]
-	}
-
-## The glyphs of the text before shaping: each character is one
-## three-byte private-use character.
-mapped : Str -> List(U32)
-mapped = |text| {
-	bytes = text.to_utf8()
-	FontBuild.counting(bytes.len() // 3).map(
-		|k| {
-			at = 3 * k
-			cp = (bytes.get(at) ?? 0).to_u64().bitwise_and(0x0F).shl_wrap(12) + (bytes.get(at + 1) ?? 0).to_u64().bitwise_and(0x3F).shl_wrap(6) + (bytes.get(at + 2) ?? 0).to_u64().bitwise_and(0x3F)
-			(cp - 0xE000).to_u32_wrap()
+	# Every input glyph is in the BMP private-use area. Keep the original
+	# ids as the oracle instead of recovering them from the encoded text.
+	bytes = glyphs.join_map(
+		|g| {
+			cp = 0xE000 + g
+			[
+				(0xE0 + cp.shr_zf_wrap(12)).to_u8_wrap(),
+				(0x80 + cp.shr_zf_wrap(6).bitwise_and(0x3F)).to_u8_wrap(),
+				(0x80 + cp.bitwise_and(0x3F)).to_u8_wrap(),
+			]
 		},
 	)
+	{ text: Str.from_utf8(bytes) ?? crash "text_of encoded invalid UTF-8", glyphs: glyphs.map(|g| g.to_u32_wrap()) }
 }
 
-check! : Built, Str => Font
-check! = |built, text| {
+check! : Built, Input => { font : Font, substituted : List(U32) }
+check! = |built, { text, glyphs }| {
 	font = match Font.from_bytes(built.file, Font.ReadOptions.{ strict: True }) {
 		Ok(f) => f
-		Err(problems) => crash "a valid coverage font was rejected: ${Str.inspect(problems)}"
+		Err(problems) => crash "a valid coverage font was rejected ${Str.inspect(problems)}"
 	}
-	source = mapped(text)
-	n = text.to_utf8().len()
-	# Substitution alone.
-	substituted = Font.shape(font, text, Font.ShapeOptions.{ features: [Font.Feature.{ tag: "kern", value: 0 }] })
-	check_run!(n, substituted)
-	want = source.map(
+	substituted = glyphs.map(
 		|g| {
-			var $s = g.to_u64()
 			for i in 0..<built.covered.len() {
-				if (built.covered.get(i) ?? 0) == g.to_u64() {
-					$s = built.substitutes.get(i) ?? 0
+				if built.covered.get(i) == Ok(g.to_u64()) {
+					return (built.substitutes.get(i) ?? crash "missing substitute in coverage recipe").to_u32_wrap()
 				}
 			}
-			$s.to_u32_wrap()
+			g
 		},
 	)
-	if substituted.glyphs != want {
-		crash "single substitution gave ${Str.inspect(substituted.glyphs)}, but the coverage gives ${Str.inspect(want)}"
-	}
-	# Kerning alone.
-	kerned = Font.shape(font, text, Font.ShapeOptions.{ features: [Font.Feature.{ tag: "liga", value: 0 }] })
-	check_run!(n, kerned)
-	if kerned.glyphs != source {
-		crash "turning ligatures off still changed the glyphs"
-	}
-	var $width = 0
-	for k in 0..<source.len() {
-		g = (source.get(k) ?? 0).to_u64()
-		$width = $width + 100 + (g % 400).to_i64_wrap()
-		if k + 1 < source.len() and built.covered.any(|covered| covered == g) {
-			next = (source.get(k + 1) ?? 0).to_u64()
-			$width = $width + (built.values.get(class_of(built.first, g) * built.width + class_of(built.second, next)) ?? 0)
-		}
-	}
-	got = kerned.advances.fold(0, |sum, a| sum + a.x.to_i64())
-	if got != $width {
-		crash "class kerning gave a width of ${got.to_str()}, but the classes give ${$width.to_str()}"
-	}
-	if Str.inspect(kerned) != Str.inspect(Font.shape(font, text, Font.ShapeOptions.{ features: [Font.Feature.{ tag: "liga", value: 0 }] })) {
+	single = Font.shape(font, text, Font.ShapeOptions.{ features: [Font.Feature.{ tag: "kern", value: 0 }] })
+	check_positions!(built, { run: single, glyphs: substituted, kerning: Disabled })
+	options = Font.ShapeOptions.{ features: [Font.Feature.{ tag: "liga", value: 0 }] }
+	kerned = Font.shape(font, text, options)
+	check_positions!(built, { run: kerned, glyphs, kerning: Enabled })
+	if kerned != Font.shape(font, text, options) {
 		crash "shaping the same text twice gave different runs"
 	}
-	check_run!(n, Font.shape(font, text, Font.ShapeOptions.{ direction: RightToLeft }))
-	font
+	rtl = Font.shape(font, text, Font.ShapeOptions.{ direction: RightToLeft })
+	check_run!(text.count_utf8_bytes(), rtl)
+	if rtl.clusters != FontBuild.counting(glyphs.len()).map(|i| 3 * (glyphs.len() - 1 - i)) {
+		crash "right-to-left coverage lost the source byte positions"
+	}
+	{ font, substituted }
+}
+
+## Only the first glyph of a covered pair receives an x advance adjustment.
+## A sum alone would miss an adjustment assigned to its neighbour.
+check_positions! : Built, { run : Font.Run, glyphs : List(U32), kerning : [Enabled, Disabled] } => {}
+check_positions! = |built, { run, glyphs, kerning }| {
+	check_run!(3 * glyphs.len(), run)
+	if run.glyphs != glyphs {
+		crash "coverage expected ${Str.inspect(glyphs)}, got ${Str.inspect(run.glyphs)}"
+	}
+	for i in 0..<glyphs.len() {
+		g = (glyphs.get(i) ?? crash "missing source glyph").to_u64()
+		adjustment = match glyphs.get(i + 1) {
+			Ok(next) if kerning == Enabled and built.covered.contains(g) => {
+				row = class_of(built.first, g)
+				column = class_of(built.second, next.to_u64())
+				built.values.get(row * built.width + column) ?? crash "class pair outside the recipe matrix"
+			}
+			_ => 0
+		}
+		x = (100 + (g % 400).to_i64_wrap() + adjustment).to_i32_wrap()
+		if run.advances.get(i) != Ok({ x, y: 0 }) or run.offsets.get(i) != Ok({ x: 0, y: 0 }) or run.clusters.get(i) != Ok(3 * i) {
+			crash "glyph ${g.to_str()} at ${i.to_str()} should advance ${x.to_str()} in ${Str.inspect(run)}"
+		}
+	}
 }
 
 ## A run's lists are index-aligned and its clusters lie inside the text, in
@@ -256,7 +254,7 @@ check_run! = |bytes, run| {
 
 FontCoverage := {}.{
 	target = Fuzz.target_with!({
-		examples: [],
+		examples: [Fuzz.example({ name: "substitutions-and-class-pairs", revision: "1", make: || [0x3F, 0, 3, 6, 9, 12, 15, 18, 21] })],
 		name: "font-coverage",
 		generator: Fuzz.raw_bytes,
 		test!,

@@ -3,7 +3,7 @@ import Bytes
 
 ## The maximum profile (`maxp`): how many glyphs the font has.
 ##
-## Internal. A font with no glyphs is refused.
+## Every font needs at least glyph 0, the missing glyph.
 TableMaxp :: {}.{
 
 	from_tables : List(U8), List(Sfnt.Table) -> Try(U64, [MissingTable(Str), BadTable({ table : Str, offset : U32 })])

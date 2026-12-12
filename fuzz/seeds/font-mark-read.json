@@ -1,6 +1,8 @@
 {
-  "about": "The first byte selects mark lookup types 4 through 6 by remainder modulo 3. Bit 2 wraps the lookup. Bits 3 and 4 pick a class, coverage-count, anchor-format, or anchor-bounds problem beside the equivalent valid layout. ff reads the real David Libre fixture.",
+  "about": "The first byte selects mark lookup types 4 through 6 by remainder modulo 3. Bit 2 wraps the lookup. Bits 3 and 4 pick a class, coverage-count, anchor-format, or anchor-bounds problem beside the equivalent valid layout. Byte four chooses 1 to 256 extra rows. A leading ff reads the real David Libre fixture.",
   "seeds": [
+    {"why": "Truncate the last anchor in a 256-row mark-to-ligature extension", "parts": [{"hex": "1c ff 00 ff"}]},
+    {"why": "One extra row with an invalid mark-to-mark class", "parts": [{"hex": "02 00 ff 00"}]},
     {
       "why": "Class beyond the mark-to-base matrix",
       "parts": [

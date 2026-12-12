@@ -4,12 +4,9 @@ import Bytes
 ## OpenType font file, collections of such fonts (`ttcf`), and checked
 ## access to the tables a directory lists.
 ##
-## Internal. Every table module reads its table through `table`, `located`
-## or `required`, which check that the table lies inside the file and holds
-## at least the bytes its fixed header needs, and return a view of those
-## bytes without copying them. Table offsets in a directory count from the
-## start of the file, in a collection too, so a problem's offset is always
-## a position in the file.
+## `table`, `located` and `required` return a view after checking the
+## table bounds and minimum header size. Directory offsets count from
+## the start of the file even when the face belongs to a collection.
 Sfnt :: {}.{
 
 	## One table directory record: the table's tag as a big-endian number,
@@ -19,7 +16,7 @@ Sfnt :: {}.{
 	## A problem with a table, at a byte offset in the file.
 	Bad : [BadTable({ table : Str, offset : U32 })]
 
-	## Whether four bytes at `at` are an sfnt signature: TrueType
+	## Whether `version` is an sfnt signature: TrueType
 	## (`0x00010000` or `true`) or OpenType (`OTTO`).
 	is_signature : U64 -> Bool
 	is_signature = |version| version == 0x00010000 or version == 0x74727565 or version == 0x4F54544F

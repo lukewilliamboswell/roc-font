@@ -1,6 +1,8 @@
 {
-  "about": "Reviewed starting inputs for the font-ots target. The first byte picks the damaged table (low three bits modulo 5: head, cmap, GSUB, post, name), the post version (bits 3-4: 2.0, 1.0, 3.0, 2.0), a format 1 naming table (bit 5) and cutting the table short (bit 6, to the next byte's fraction of 256); the rest are three-byte patches: position in the table (two bytes, wrapped) and value.",
+  "about": "Reviewed starting inputs for the font-ots target. The first byte picks the damaged table (low three bits modulo 5: head, cmap, GSUB, post, name), the post version (bits 3-4: 2.0, 1.0, 3.0, 2.0), a format 1 naming table (bit 5) and cutting the table short (bit 6, to the next byte's fraction of 256), and a typographic family (bit 7). The rest are three-byte patches: position in the table (two bytes, wrapped) and value.",
   "seeds": [
+    {"why": "Typographic family outranks the US English family even when the typographic record is German", "parts": [{"hex": "a4"}]},
+    {"why": "A non-ASCII feature tag still has four Latin-1 characters", "parts": [{"hex": "02 00 20 ff"}]},
     {"why": "head undamaged (no patches), post 2.0", "parts": [{"hex": "00"}]},
     {"why": "cmap undamaged (no patches), post 2.0", "parts": [{"hex": "01"}]},
     {"why": "GSUB undamaged (no patches), post 2.0", "parts": [{"hex": "02"}]},

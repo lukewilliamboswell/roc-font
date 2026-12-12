@@ -1,56 +1,34 @@
+import FontRead
 import star.Fuzz
 import star.Star
 import font.Font
 import build.FontBuild
 
-## The checks reading shares with OTS 9.3.0 (the font header, the
-## character map, glyph substitutions, the PostScript table and the naming
-## table), one damaged table at a time. A valid font with all five tables
-## is built at two sizes, 2 and 16 copies of its contents (character map
-## ranges, substitution lookups, stored glyph names, name records), and the
-## same damage is done to one table of each.
-##
-## The first input byte chooses: the damaged table (`head`, `cmap`, `GSUB`,
-## `post` or `name`, by its low three bits modulo 5), the `post` version
-## (bits 3 and 4: 2.0, 1.0, 3.0 or 2.0), a format 1 naming table with a
-## language tag (bit 5), and whether the damaged table is cut short (bit 6,
-## to a length the next byte chooses, as a fraction of 256). The rest are
-## patches of three bytes, a position in the table (two bytes, wrapped to
-## its length) and its new value.
-##
-## Contract: both undamaged fonts read, strictly, with nothing dropped.
-## Reading each damaged font is deterministic (two reads give identical
-## results); strict reading succeeds exactly when lenient reading succeeds
-## with nothing dropped; every problem, whether it refuses the font or
-## drops a table, names exactly the damaged table. An accepted font's
-## queries and shaping calls are total: character lookups give glyphs the
-## font has, the code point listing is ascending and maps, advances are
-## non-negative, boxes are ordered, glyphs past the font have no name,
-## ASCII feature tags are listed in increasing order, and shaping keeps
-## its lists index-aligned and its clusters inside the text and in order. Reading the larger damaged font takes at most
-## `10 × small + 256` allocations, against reading the smaller undamaged
-## one in full (linear), and leaks nothing.
+## Compare a complete font with one patched table at two sizes. Bits
+## 0–2 select head, cmap, GSUB, post or name. Bits 3–4 select the post
+## version. Bit 5 adds a language tag, bit 6 truncates the table and bit
+## 7 adds a typographic family. Each patch supplies a two-byte position
+## and a replacement byte.
 test! : List(U8) => Fuzz.Outcome
 test! = |bytes| {
 	choice = bytes.first() ?? 0
 	rest = bytes.drop_first(1)
 	small_clean = tables(choice, 2)
 	large_clean = tables(choice, 16)
-	clean!(small_clean)
-	clean!(large_clean)
+	small_read = clean!(small_clean, { choice, glyphs: 32, label: "small-read" })
+	large_read = clean!(large_clean, { choice, glyphs: 256, label: "large-clean" })
+	FontRead.check_read_cost!("undamaged font", { small: small_read, large: large_read })
 	tag = damaged_tag(choice)
-	small = damage(small_clean, choice, rest)
-	large = damage(large_clean, choice, rest)
+	small = FontBuild.file(damage(small_clean, { choice, rest }))
+	large = FontBuild.file(damage(large_clean, { choice, rest }))
 	check_damaged!(small, tag)
 	check_damaged!(large, tag)
-	small_file = FontBuild.file(small_clean)
-	large_file = FontBuild.file(large)
-	small_read = Star.measure!("small-read", || Font.from_bytes(small_file, Font.ReadOptions.{}))
-	large_read = Star.measure!("large-read", || Font.from_bytes(large_file, Font.ReadOptions.{}))
-	Star.expect_no_leaks!(|| Font.from_bytes(large_file, Font.ReadOptions.{}))
-	if (large_read.stats.allocs + large_read.stats.reallocs) > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
-		crash "reading a damaged font 8 times larger took ${(large_read.stats.allocs + large_read.stats.reallocs).to_str()} allocations, against ${(small_read.stats.allocs + small_read.stats.reallocs).to_str()} for the smaller font undamaged"
-	}
+	check_independent_errors!(small_clean, choice)
+	# Corruption can stop the small read early. Use a complete read as
+	# the reference so both costs cover all the tables.
+	damaged = Star.measure!("large-read", || Font.from_bytes(large, Font.ReadOptions.{}))
+	Star.expect_no_leaks!(|| Font.from_bytes(large, Font.ReadOptions.{}))
+	FontRead.check_read_cost!("damaged font", { small: small_read, large: damaged.stats })
 	Fuzz.keep
 }
 
@@ -103,7 +81,13 @@ tables = |choice, copies| {
 		{ system: 3, encoding: 1, language: 0x409, id: 1, text: FontBuild.utf16("Fuzz Sans") },
 		{ system: 3, encoding: 1, language: 0x409, id: 2, text: FontBuild.utf16("Regular") },
 		{ system: 3, encoding: 1, language: 0x409, id: 6, text: FontBuild.utf16("FuzzSans-Regular") },
-	].concat(FontBuild.counting(copies).map(|k| { system: 3, encoding: 1, language: 0x409, id: 256 + k, text: FontBuild.utf16("Instance ${k.to_str()}") }))
+	].concat(
+		if choice.bitwise_and(0x80) == 0 {
+			[]
+		} else {
+			[{ system: 3, encoding: 1, language: 0x407, id: 16, text: FontBuild.utf16("Typographic Fuzz") }]
+		},
+	).concat(FontBuild.counting(copies).map(|k| { system: 3, encoding: 1, language: 0x409, id: 256 + k, text: FontBuild.utf16("Instance ${k.to_str()}") }))
 	[
 		{ tag: "head", data: FontBuild.head(1000, False) },
 		{ tag: "hhea", data: FontBuild.hhea(800, -200, glyphs) },
@@ -116,9 +100,37 @@ tables = |choice, copies| {
 	]
 }
 
+## Three invalid fields in separate headers must all be reported, with
+## the two count offsets relative to the file. Keep the cmap intact.
+check_independent_errors! : Tables, U8 => {}
+check_independent_errors! = |all, choice| {
+	units = if (choice % 2 == 0) 15 else 16385
+	broken = FontBuild.file(
+		all.map(
+			|t| match t.tag {
+				"head" => { ..t, data: FontBuild.head(units, False) }
+				"hhea" => { ..t, data: FontBuild.hhea(800, -200, 0) }
+				"maxp" => { ..t, data: FontBuild.maxp(0) }
+				_ => t
+			},
+		),
+	)
+	expected = [
+		BadUnitsPerEm,
+		BadTable({ table: "hhea", offset: (FontRead.table_span(broken, "hhea").start + 34).to_u32_wrap() }),
+		BadTable({ table: "maxp", offset: (FontRead.table_span(broken, "maxp").start + 4).to_u32_wrap() }),
+	]
+	for options in [Font.ReadOptions.{}, Font.ReadOptions.{ strict: True }] {
+		match Font.from_bytes(broken, options) {
+			Err(problems) if problems == expected => {}
+			other => crash "expected all three header errors, got ${Str.inspect(problems_of(other))}"
+		}
+	}
+}
+
 ## The tables with the damaged one cut short and patched.
-damage : Tables, U8, List(U8) -> Tables
-damage = |all, choice, rest| {
+damage : Tables, { choice : U8, rest : List(U8) } -> Tables
+damage = |all, { choice, rest }| {
 	tag = damaged_tag(choice)
 	cut = choice.bitwise_and(0x40) != 0
 	patches = if (cut) rest.drop_first(1) else rest
@@ -148,14 +160,40 @@ patch = |data, patches| {
 	$out
 }
 
-## An undamaged font reads, strictly, with nothing dropped.
-clean! : Tables => {}
-clean! = |all| {
+## The recipe gives two competing family names and a known sequence of
+## substitutions. A maps to 1, which becomes 2, then 2 and 3 form the
+## last glyph. The two-character input AC exercises both lookups.
+clean! : Tables, { choice : U8, glyphs : U32, label : Str } => Star.Stats
+clean! = |all, { choice, glyphs, label }| {
 	file = FontBuild.file(all)
-	match (Font.from_bytes(file, Font.ReadOptions.{}), Font.from_bytes(file, Font.ReadOptions.{ strict: True })) {
-		(Ok(font), Ok(_)) if Font.dropped(font).is_empty() => check!(font)
-		(lenient, strict) => crash "an undamaged font did not read in full: ${Str.inspect(problems_of(lenient))} ${Str.inspect(problems_of(strict))}"
+	read = Star.measure!(label, || Font.from_bytes(file, Font.ReadOptions.{}))
+	strict = Font.from_bytes(file, Font.ReadOptions.{ strict: True })
+	match (read.value, strict) {
+		(Ok(font), Ok(_)) if Font.dropped(font).is_empty() => {
+			FontRead.check_queries!(font, { code_points, glyphs: probe_glyphs(font), texts })
+			family = if (choice >= 128) "Typographic Fuzz" else "Fuzz Sans"
+			if Font.family_name(font) != Ok(family) or Font.metrics(font).underline != { position: -100, thickness: 50 } {
+				crash "wrong family name or underline for ${family}"
+			}
+			if Font.glyph_count(font) != glyphs or Font.shape(font, "AC", Font.ShapeOptions.{}).glyphs != [glyphs - 1] {
+				crash "single substitution followed by ligature missed the last glyph"
+			}
+			# post 1 uses the standard names. In post 2 every third glyph
+			# selects a stored Pascal string. post 3 has no names.
+			last = glyphs - 1 - (glyphs % 3)
+			want = match (choice // 8) % 4 {
+				1 => [Ok(".notdef"), Ok("nonmarkingreturn"), Ok(if (glyphs == 32) "colon" else "cacute")]
+				2 => [Err(Missing), Err(Missing), Err(Missing)]
+				_ => [Ok(".notdef"), Ok("glyph2"), Ok("glyph${last.to_str()}")]
+			}
+			got = [0, 2, last].map(|g| Font.glyph_name(font, g))
+			if got != want {
+				crash "expected glyph names ${Str.inspect(want)}, got ${Str.inspect(got)}"
+			}
+		}
+		(lenient, other) => crash "an undamaged font failed to read in full ${Str.inspect(problems_of(lenient))} ${Str.inspect(problems_of(other))}"
 	}
+	read.stats
 }
 
 problems_of : Try(Font, List(Font.Problem)) -> List(Font.Problem)
@@ -179,15 +217,22 @@ named = |problem|
 		NoSuchFace(_) => "the file"
 	}
 
-check_damaged! : Tables, Str => {}
-check_damaged! = |all, tag| {
-	file = FontBuild.file(all)
+check_damaged! : List(U8), Str => {}
+check_damaged! = |file, tag| {
 	first = Font.from_bytes(file, Font.ReadOptions.{})
 	if summary(first) != summary(Font.from_bytes(file, Font.ReadOptions.{})) {
 		crash "reading the same damaged font twice gave different results"
 	}
 	strict = Font.from_bytes(file, Font.ReadOptions.{ strict: True })
-	for problem in problems_of(first).concat(problems_of(strict)) {
+	if problems_of(first) != problems_of(strict) {
+		crash "the same damaged table gave different diagnostics in strict mode"
+	}
+	span = FontRead.table_span(file, tag)
+	for problem in problems_of(first) {
+		match problem {
+			BadTable({ offset, .. }) if offset.to_u64() < span.start or offset.to_u64() > span.end => crash "reported ${tag} damage outside the table at ${offset.to_str()}"
+			_ => {}
+		}
 		if named(problem) != tag {
 			crash "damage to ${tag} was reported against ${named(problem)}: ${Str.inspect(problem)}"
 		}
@@ -198,7 +243,12 @@ check_damaged! = |all, tag| {
 		(Err(_), Ok(_)) => crash "strict reading accepted a font lenient reading rejected"
 		(Ok(font), Ok(_)) if !Font.dropped(font).is_empty() => crash "strict reading accepted a font with dropped tables"
 		(Ok(font), Err(_)) if Font.dropped(font).is_empty() => crash "strict reading rejected a font lenient reading read whole"
-		(Ok(font), _) => check!(font)
+		(Ok(font), _) => {
+			if tag == "head" and span.end - span.start < 54 {
+				crash "a truncated head table was accepted"
+			}
+			FontRead.check_queries!(font, { code_points, glyphs: probe_glyphs(font), texts })
+		}
 		(Err(_), Err(_)) => {}
 	}
 }
@@ -220,7 +270,7 @@ probe_glyphs = |font| {
 texts : List(Str)
 texts = ["", "A", "ABC", "BCBC DEFGHIJ", "αβγ €100", Str.join_with(List.repeat("ABCD", 20), "")]
 
-## Everything observable about a read, for comparing two reads.
+## Compare the recipe probes across repeated reads.
 summary : Try(Font, List(Font.Problem)) -> Str
 summary = |result|
 	match result {
@@ -232,7 +282,7 @@ summary = |result|
 				Font.metrics(font),
 				Font.glyph_count(font),
 				Font.dropped(font),
-				code_points.map(|cp| Font.glyph(font, cp) ?? 0xFFFFFFFF),
+				code_points.map(|cp| Font.glyph(font, cp)),
 				glyphs.map(|g| Font.advance(font, g)),
 				glyphs.map(|g| Font.glyph_name(font, g)),
 				Font.family_name(font),
@@ -243,112 +293,9 @@ summary = |result|
 		}
 	}
 
-## Every query and shaping call on an accepted font is total and keeps its
-## promises.
-check! : Font => {}
-check! = |font| {
-	total = Font.glyph_count(font)
-	units = Font.units_per_em(font)
-	if total == 0 or units < 16 or units > 16384 {
-		crash "a font's units per em or glyph count is out of range"
-	}
-	for cp in code_points {
-		match Font.glyph(font, cp) {
-			Ok(g) if g >= total => crash "a character maps to a glyph the font does not have"
-			_ => {}
-		}
-	}
-	var $previous = Err(None)
-	for cp in Font.code_points(font).take_first(4096) {
-		match $previous {
-			Ok(p) if cp <= p => crash "the code point listing is not ascending"
-			_ => {}
-		}
-		if Font.glyph(font, cp).is_err() {
-			crash "a listed code point does not map to a glyph"
-		}
-		$previous = Ok(cp)
-	}
-	for g in probe_glyphs(font) {
-		if Font.advance(font, g) < 0 {
-			crash "an advance is negative"
-		}
-		match Font.extents(font, g) {
-			Extents(box) if box.x_min > box.x_max or box.y_min > box.y_max => crash "a glyph box is not ordered"
-			_ => {}
-		}
-		match Font.glyph_name(font, g) {
-			Ok(_) if g >= total => crash "a glyph past the font has a name"
-			_ => {}
-		}
-	}
-	# Feature tags OTS does not check: a damaged tag may hold bytes past
-	# ASCII, which `Font.features` decodes lossily (several raw tags can
-	# then give the same string). Only ASCII tags are checked for order.
-	var $tag = []
-	for tag in Font.features(font) {
-		b = tag.to_utf8()
-		if b.len() == 4 and b.all(|x| x < 0x80) {
-			if !$tag.is_empty() and !before($tag, b) {
-				crash "the feature listing is not tags in increasing order without repeats"
-			}
-			$tag = b
-		}
-	}
-	for text in texts {
-		check_run!(text, Font.shape(font, text, Font.ShapeOptions.{}), False)
-		check_run!(text, Font.shape(font, text, Font.ShapeOptions.{ direction: RightToLeft }), True)
-	}
-}
-
-## Whether bytes `a` come before bytes `b` in byte order.
-before : List(U8), List(U8) -> Bool
-before = |a, b| {
-	var $k = 0
-	var $result = a.len() < b.len()
-	var $going = True
-	while $going and $k < a.len() and $k < b.len() {
-		x = a.get($k) ?? 0
-		y = b.get($k) ?? 0
-		if x != y {
-			$result = x < y
-			$going = False
-		}
-		$k = $k + 1
-	}
-	$result
-}
-
-## A run's lists are index-aligned, its glyphs are the font's, its clusters
-## lie inside the text and run in order (backwards for right-to-left), and
-## it grew within HarfBuzz's bound.
-check_run! : Str, Font.Run, Bool => {}
-check_run! = |text, run, rtl| {
-	n = run.glyphs.len()
-	if run.advances.len() != n or run.offsets.len() != n or run.clusters.len() != n or run.flags.len() != n {
-		crash "a run's lists are not index-aligned"
-	}
-	bytes = text.to_utf8().len()
-	if n > (64 * bytes).max(16384) {
-		crash "shaping grew ${bytes.to_str()} bytes of text to ${n.to_str()} glyphs"
-	}
-	if !run.clusters.all(|c| c.to_u64() < bytes) {
-		crash "a cluster lies outside the text"
-	}
-	var $k = 1
-	while $k < n {
-		a = run.clusters.get($k - 1) ?? 0
-		b = run.clusters.get($k) ?? 0
-		if if (rtl) a < b else a > b {
-			crash "clusters are out of order"
-		}
-		$k = $k + 1
-	}
-}
-
 FontOts := {}.{
 	target = Fuzz.target_with!({
-		examples: [],
+		examples: [Fuzz.example({ name: "typographic-family-and-invalid-post", revision: "1", make: || [0x83, 0, 1, 4] })],
 		name: "font-ots",
 		generator: Fuzz.raw_bytes,
 		test!,

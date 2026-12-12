@@ -4,8 +4,8 @@ import Bytes
 ## The horizontal header (`hhea`): ascender, descender, line gap, and how
 ## many glyphs have their own advance width in `hmtx` (`numberOfHMetrics`).
 ##
-## Internal. A font with no long horizontal metrics is refused, since every
-## glyph's advance comes from one.
+## At least one long metric must exist because every glyph takes its
+## advance from one.
 TableHhea :: {}.{
 
 	Hhea : { ascent : I32, descent : I32, line_gap : I32, metric_count : U64 }

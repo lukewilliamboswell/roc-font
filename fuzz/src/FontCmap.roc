@@ -1,63 +1,53 @@
+import FontRead
 import star.Fuzz
 import star.Star
 import font.Font
 import build.FontBuild
 
-## Character maps, one subtable format at a time. The first input byte
-## picks the format (0, 4, 6, 10, 12 or 13, by its value modulo 6; for
-## format 4 its bit 3 picks glyph arrays over deltas, for formats 10 and 12
-## its bit 4 moves the map past U+FFFF, and for formats 4, 12 and 13 its
-## bit 5 adds a final range drawn by a glyph past the font); every further
-## byte chooses a range of the map: its distance from the last one, its
-## length and its first glyph. The same choices build a font at two sizes,
-## 2 and 16 copies of the ranges.
+## The first byte selects format 0, 4, 6, 10, 12 or 13 by remainder
+## modulo six. Bit 3 selects glyph arrays for format 4. Bit 6 adds a
+## nonzero delta to those arrays. Bit 4 moves formats 10 and 12 above
+## U+FFFF. Bit 5 gives formats 4, 12 and 13 a final out-of-bounds glyph.
+## The next 32 bytes choose gaps, run lengths and starting glyphs.
 ##
-## The fonts follow what OTS 9.3.0 accepts, as reading does. A browser
-## needs a format 4, 12 or 13 map it can pass on, so formats 0, 6 and 10
-## sit beside an empty format 4 map (platform 0, encoding 0), which they
-## outrank when a map is chosen; their glyphs may be glyph 0 or past the
-## font, which OTS does not check. Formats 4, 12 and 13 name only glyphs
-## the font has (OTS refuses any other), and their groups are never empty.
-##
-## Contract: both fonts read (or, with a glyph past the font, both are
-## refused with exactly one problem, a bad `cmap`); every character lookup
-## agrees with the map the recipe describes (a character the map lacks, or
-## that maps to glyph 0 or a glyph past the font, is missing); the code
-## point listing is that map, ascending; reading and lookups are
-## deterministic. Reading the larger font takes at most `10 × small + 256`
-## allocations (linear), looking up the same characters costs no more
-## allocations in the larger font (constant per call), listing the code
-## points is linear, and nothing leaks.
+## OTS requires a format 4, 12 or 13 map. An empty format 4 map ranks
+## below the format 0, 6 or 10 map under test.
 test! : List(U8) => Fuzz.Outcome
 test! = |bytes| {
 	choice = bytes.first() ?? 0
 	picks = bytes.drop_first(1).take_first(32)
-	small = recipe(choice, picks, 2)
-	large = recipe(choice, picks, 16)
+	small = recipe({ choice, picks, copies: 2 })
+	large = recipe({ choice, picks, copies: 16 })
 	small_read = Star.measure!("small-read", || Font.from_bytes(small.file, Font.ReadOptions.{}))
 	large_read = Star.measure!("large-read", || Font.from_bytes(large.file, Font.ReadOptions.{}))
 	Star.expect_no_leaks!(|| Font.from_bytes(large.file, Font.ReadOptions.{}))
-	if (large_read.stats.allocs + large_read.stats.reallocs) > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
-		crash "reading a character map 8 times larger took ${(large_read.stats.allocs + large_read.stats.reallocs).to_str()} allocations, against ${(small_read.stats.allocs + small_read.stats.reallocs).to_str()}"
-	}
+	FontRead.check_read_cost!("character map", { small: small_read.stats, large: large_read.stats })
 	if small.past {
 		refused!(small)
 		refused!(large)
 		return Fuzz.keep
 	}
-	small_font = check!(small)
-	large_font = check!(large)
+	small_font = check!(small, small_read.value)
+	large_font = check!(large, large_read.value)
 	small_look = Star.measure!("small-look", || lookups(small_font))
 	large_look = Star.measure!("large-look", || lookups(large_font))
 	Star.expect_no_leaks!(|| lookups(large_font))
-	if (large_look.stats.allocs + large_look.stats.reallocs) > (small_look.stats.allocs + small_look.stats.reallocs) + 8 {
-		crash "looking up ${probes.len().to_str()} characters took ${(large_look.stats.allocs + large_look.stats.reallocs).to_str()} allocations in a map 8 times larger, against ${(small_look.stats.allocs + small_look.stats.reallocs).to_str()}"
+	for stats in [small_look.stats, large_look.stats] {
+		if stats.allocs + stats.reallocs != 0 or stats.requested_bytes != 0 or stats.peak_live_bytes != stats.entry_live_bytes {
+			crash "a prepared glyph lookup allocated memory ${Str.inspect(stats)}"
+		}
 	}
 	small_list = Star.measure!("small-list", || Font.code_points(small_font))
 	large_list = Star.measure!("large-list", || Font.code_points(large_font))
 	Star.expect_no_leaks!(|| Font.code_points(large_font))
-	if (large_list.stats.allocs + large_list.stats.reallocs) > 10 * (small_list.stats.allocs + small_list.stats.reallocs) + 64 {
-		crash "listing code points of a map 8 times larger took ${(large_list.stats.allocs + large_list.stats.reallocs).to_str()} allocations, against ${(small_list.stats.allocs + small_list.stats.reallocs).to_str()}"
+	# The output can grow by more than eight times when glyphs missing
+	# from the small font become valid. Charge for exactly one U32 list.
+	for listing in [small_list, large_list] {
+		stats = listing.stats
+		limit = 4 * listing.value.len() + 32
+		if stats.allocs + stats.reallocs > 1 or stats.requested_bytes > limit or stats.peak_live_bytes - stats.entry_live_bytes > limit {
+			crash "listing ${listing.value.len().to_str()} code points exceeded one output buffer ${Str.inspect(stats)}"
+		}
 	}
 	Fuzz.keep
 }
@@ -68,13 +58,13 @@ MapRange : { first : U64, last : U64, glyph : U64, same : Bool }
 
 ## The font a recipe builds, the map it describes, and whether that map
 ## names a glyph past the font (so the font must be refused).
-Built : { file : List(U8), ranges : List(MapRange), glyphs : U64, past : Bool }
+Built : { file : List(U8), ranges : List(MapRange), glyphs : U64, past : Bool, array_delta : U64 }
 
 pick : List(U8), U64 -> U64
 pick = |bytes, i| if (bytes.is_empty()) 0 else (bytes.get(i % bytes.len()) ?? 0).to_u64()
 
-recipe : U8, List(U8), U64 -> Built
-recipe = |choice, picks, copies| {
+recipe : { choice : U8, picks : List(U8), copies : U64 } -> Built
+recipe = |{ choice, picks, copies }| {
 	format = choice.to_u64() % 6
 	glyphs = 32 * copies
 	count = picks.len().max(1) * copies
@@ -109,12 +99,19 @@ recipe = |choice, picks, copies| {
 	# (format 13's one glyph is the count itself).
 	ranges = if (past) $ranges.append({ first: $next + 1, last: $next + 2, glyph: if (format == 5) glyphs else glyphs - 1, same: format == 5 }) else $ranges
 	groups = ranges.map(|r| { first: r.first, last: r.last, glyph: r.glyph })
+	# Array entries are validated before the signed delta is applied.
+	# -1 maps glyph 1 to zero, +7 can take a valid id past the font.
+	array_delta = if format == 1 and choice.bitwise_and(0x48) == 0x48 {
+		if (choice.bitwise_and(0x80) == 0) 65535 else 7
+	} else {
+		0
+	}
 	subtable =
 		match format {
 			0 => FontBuild.cmap0(dense(ranges, 0))
 			1 =>
 				if choice.bitwise_and(0x08) != 0 {
-					FontBuild.cmap4(ranges.map(|r| { first: r.first, last: r.last, delta: 0, glyphs: FontBuild.counting(r.last - r.first + 1).map(|t| r.glyph + t) }))
+					FontBuild.cmap4(ranges.map(|r| { first: r.first, last: r.last, delta: array_delta, glyphs: FontBuild.counting(r.last - r.first + 1).map(|t| r.glyph + t) }))
 				} else {
 					FontBuild.cmap4(ranges.map(|r| { first: r.first, last: r.last, delta: (r.glyph + 65536 - r.first % 65536) % 65536, glyphs: [] }))
 				}
@@ -129,16 +126,18 @@ recipe = |choice, picks, copies| {
 	# formats OTS does not pass on, which outrank it.
 	records = if (checked) [own] else [{ system: 0, encoding: 0, subtable: FontBuild.cmap4([]) }, own]
 	file = FontBuild.glyphs_font(FontBuild.counting(glyphs).map(|g| 100 + g % 400), FontBuild.cmap(records), [])
-	{ file, ranges, glyphs, past }
+	{ file, ranges, glyphs, past, array_delta }
 }
 
 ## A font whose map names a glyph past the font is refused, strictly or
 ## not, with exactly one problem: a bad `cmap`.
 refused! : Built => {}
 refused! = |built| {
+	# The subtable follows a four-byte header and one eight-byte record.
+	start = FontRead.table_span(built.file, "cmap").start + 12
 	for options in [Font.ReadOptions.{}, Font.ReadOptions.{ strict: True }] {
 		match Font.from_bytes(built.file, options) {
-			Err([BadTable({ table: "cmap", offset: _ })]) => {}
+			Err([BadTable({ table: "cmap", offset })]) if offset.to_u64() == start => {}
 			other => crash "a map naming a glyph past the font was not refused as a bad cmap: ${Str.inspect(other.map_ok(|_| {}))}"
 		}
 	}
@@ -158,29 +157,6 @@ dense = |ranges, start| {
 	$out
 }
 
-## The glyph the recipe gives a character, if it is in the font: a
-## binary search of the ranges, which are ascending and disjoint.
-expected : Built, U64 -> Try(U32, [Missing])
-expected = |built, cp| {
-	var $low = 0
-	var $high = built.ranges.len()
-	while $low < $high {
-		mid = ($low + $high) // 2
-		r = built.ranges.get(mid) ?? { first: 0, last: 0, glyph: 0, same: False }
-		if cp < r.first {
-			$high = mid
-		} else if cp > r.last {
-			$low = mid + 1
-		} else {
-			return in_font(built, if (r.same) r.glyph else r.glyph + cp - r.first)
-		}
-	}
-	Err(Missing)
-}
-
-in_font : Built, U64 -> Try(U32, [Missing])
-in_font = |built, g| if (g != 0 and g < built.glyphs) Ok(g.to_u32_wrap()) else Err(Missing)
-
 ## Characters worth asking about whatever the map holds.
 probes : List(U32)
 probes = [0, 0x1F, 0x20, 0x21, 0x41, 0x7F, 0xFF, 0x100, 0x1FF, 0x400, 0xFFFE, 0xFFFF, 0x10000, 0x10020, 0x10021, 0x10FFFF, 0x110000, 0xFFFFFFFF].concat(FontBuild.counting(46).map(|k| (0x20 + 7 * k).to_u32_wrap()))
@@ -189,52 +165,57 @@ probes = [0, 0x1F, 0x20, 0x21, 0x41, 0x7F, 0xFF, 0x100, 0x1FF, 0x400, 0xFFFE, 0x
 lookups : Font -> U64
 lookups = |font| probes.fold(0, |sum, cp| sum + (Font.glyph(font, cp) ?? 0).to_u64())
 
-check! : Built => Font
-check! = |built| {
+## Walk the recipe in character order, including every hole, without
+## searching the ranges. A zero array entry stays missing for any delta.
+check! : Built, Try(Font, List(Font.Problem)) => Font
+check! = |built, measured| {
 	font = match Font.from_bytes(built.file, Font.ReadOptions.{ strict: True }) {
 		Ok(f) => f
-		Err(problems) => crash "a valid character map was rejected: ${Str.inspect(problems)}"
+		Err(problems) => crash "a valid character map was rejected ${Str.inspect(problems)}"
 	}
-	again = Font.from_bytes(built.file, Font.ReadOptions.{}) ?? crash "a font read once failed to read again"
-	if Font.glyph_count(font).to_u64() != built.glyphs {
-		crash "the glyph count is not the recipe's"
+	again = measured ?? crash "a strict font failed to read leniently"
+	if Font.glyph_count(font).to_u64() != built.glyphs or !Font.dropped(again).is_empty() {
+		crash "wrong glyph count or dropped tables in a valid cmap recipe"
 	}
-	# Every character of every range, its neighbours, and the probes.
-	var $asked = probes.map(|p| p.to_u64())
-	for r in built.ranges.take_first(512) {
-		$asked = $asked.concat([r.first - r.first.min(1), r.first, r.last, r.last + 1, (r.first + r.last) // 2])
+	start = match built.ranges.first() {
+		Ok(r) => r.first - r.first.min(1)
+		Err(_) => 0
 	}
-	for cp in $asked {
-		got = Font.glyph(font, cp.to_u32_wrap())
-		want = if (cp > 0xFFFFFFFF) Err(Missing) else expected(built, cp)
-		if got != want {
-			crash "U+${cp.to_str()} maps to ${Str.inspect(got)}, but the map gives ${Str.inspect(want)}"
-		}
-		if got != Font.glyph(again, cp.to_u32_wrap()) {
-			crash "two reads of one font map a character differently"
-		}
+	end = match built.ranges.last() {
+		Ok(r) => r.last + 2
+		Err(_) => start
 	}
-	listed = Font.code_points(font)
-	var $want = []
+	var $map = List.repeat(0.U32, end - start)
+	var $listing = []
 	for r in built.ranges {
 		for c in r.first..=r.last {
-			if in_font(built, if (r.same) r.glyph else r.glyph + c - r.first).is_ok() {
-				$want = $want.append(c.to_u32_wrap())
+			raw = if (r.same) r.glyph else r.glyph + (c - r.first)
+			glyph = (raw + built.array_delta) % 65536
+			if raw != 0 and glyph != 0 and glyph < built.glyphs {
+				# The first and last ranges bound the entire map.
+				$map = $map.set(c - start, glyph.to_u32_wrap()) ?? []
+				$listing = $listing.append(c.to_u32_wrap())
 			}
 		}
 	}
-	if listed != $want {
-		crash "the code point listing is not the map: ${Str.inspect(listed.take_first(16))} against ${Str.inspect($want.take_first(16))}"
+	for cp in probes.concat(FontBuild.counting(end - start).map(|i| (start + i).to_u32_wrap())) {
+		c = cp.to_u64()
+		g = if (c >= start) $map.get(c - start) ?? 0 else 0
+		want = if (g == 0) Err(Missing) else Ok(g)
+		got = Font.glyph(font, cp)
+		if got != want or Font.glyph(again, cp) != want {
+			crash "code point ${cp.to_str()} should map to ${Str.inspect(want)}, got ${Str.inspect(got)}"
+		}
 	}
-	if listed != Font.code_points(again) {
-		crash "two reads of one font list different code points"
+	if Font.code_points(font) != $listing or Font.code_points(again) != $listing {
+		crash "the code point listing differs from the expanded cmap"
 	}
 	font
 }
 
 FontCmap := {}.{
 	target = Fuzz.target_with!({
-		examples: [],
+		examples: [Fuzz.example({ name: "format-4-array-wrap", revision: "1", make: || [0x49, 0x16, 0x1F, 0x00] })],
 		name: "font-cmap",
 		generator: Fuzz.raw_bytes,
 		test!,
