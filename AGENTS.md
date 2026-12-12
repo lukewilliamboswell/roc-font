@@ -225,8 +225,10 @@ briefly) on every pull request and daily on `main`; the allocation ratchet
 and fuzz campaigns are local, so run the full script before pushing
 hot-path or stage changes. It checks the native workload ceilings as well
 as the fixed-input allocation counts. Published final releases get roc-automation's
-shared nightly compatibility check daily. A release requires the checks to
-pass on the latest nightly. A new nightly can break an untouched change:
+shared nightly compatibility check daily. A release requires the latest
+nightly checks and a second pass of the tests and examples against the
+same bundle on the latest stable Roc release. A new nightly can break an
+untouched change:
 compare with the scheduled run on `main` first, and fix a compiler-caused
 break (including re-recording allocation counts) on its own. For a public API change or a new table, lookup type or
 shaping stage:

@@ -124,8 +124,12 @@ and runs the latest final release's examples archive, unchanged, with the
 latest nightly, and keeps one tracking issue open while that fails. It
 skips release candidates. A failure there calls for a patch release.
 
-A release is cut only when the checks pass on the latest nightly; the
-release notes record the compiler it was tested with.
+Release CI requires the latest nightly and the latest stable Roc release.
+The build records its nightly in the release notes. After testing on that
+nightly, the required **Test release candidate** job resolves the latest
+final version from `roc-lang/roc` and runs the tests and examples against
+the same bundle. Pull requests run this check too. The stable release
+follows upstream independently of the compiler pinned for scripts.
 
 The hosted checks reuse the selected compiler archive by SHA-256 and verify
 the restored bytes. Blueprint separately verifies cached artifacts for each

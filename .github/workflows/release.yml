@@ -10,9 +10,9 @@ name: Release
 # also contains fonts/ and their licences. Check that exact inventory and
 # run the API tests against the transferred file before publication.
 #
-# The compiler is the latest Roc nightly, resolved once in the build job and
-# passed to the test job, so one run uses one compiler; the rendered notes
-# record it. A release requires the checks to pass on that nightly.
+# Build and test with the same nightly and record it in the release notes.
+# The required test job also checks that exact bundle with the latest
+# versioned compiler from roc-lang/roc before publication.
 on:
   workflow_dispatch:
     inputs:
@@ -231,8 +231,11 @@ jobs:
       - name: Run the API tests and examples against the bundle
         run: |
           set -euo pipefail
-          blueprint run check -- --only check,test,examples \
-            --bundle "$(find candidate/assets -name '*.tar.zst')"
+          bundles=(candidate/assets/*.tar.zst)
+          test "${#bundles[@]}" -eq 1
+          test -f "${bundles[0]}"
+          echo "CANDIDATE_BUNDLE=${bundles[0]}" >> "$GITHUB_ENV"
+          blueprint run check -- --only check,test,examples --bundle "${bundles[0]}"
 
       # The archive names the bundle's release URL, which does not exist
       # yet: the bundle is served from a loopback address in its place, with
@@ -250,6 +253,32 @@ jobs:
           EOF
           chmod +x "$RP_COMPILER"
           blueprint run release-test -- test-archive
+
+      # Keep this in the required test job for both PR dry runs and releases.
+      # Resolve the product compiler independently of Blueprint's script pin.
+      - name: Resolve the latest stable Roc release
+        id: stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api repos/roc-lang/roc/releases/latest --jq .tag_name)"
+          [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected a stable Roc version, got '$tag'"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # The shared installer accepts a numeric release tag as well as a nightly.
+      - name: Install Roc ${{ steps.stable.outputs.tag }}
+        uses: lukewilliamboswell/roc-automation/actions/setup-roc-nightly@c554614bc0fe370558c10845ba94e9ef355fe11e
+        with:
+          nightly-tag: ${{ steps.stable.outputs.tag }}
+
+      - name: Test the candidate bundle and examples on stable Roc ${{ steps.stable.outputs.tag }}
+        env:
+          STABLE_TAG: ${{ steps.stable.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$(roc version)" = "Roc compiler version $STABLE_TAG"
+          blueprint run check -- --only compiler,test,examples --bundle "$CANDIDATE_BUNDLE"
 
       - name: Keep archive test diagnostics
         if: failure()
