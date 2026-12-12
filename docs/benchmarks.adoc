@@ -75,9 +75,10 @@ optimised away. The operations are:
 `read`:: `Font.from_bytes` on the font.
 `cmap`:: `Font.glyph` for every code point of the text.
 `advance`:: `Font.advance` for the glyph of every code point.
-`kerning`:: `Font.kerning` over the glyphs of the whole text.
-`shape`:: the whole pipeline from UTF-8 text: decode, map characters to
-glyphs, `Font.substitute`, then advances and `Font.kerning`.
+`kerning`:: Shape scalars with substitutions disabled and sum each
+advance's difference from its nominal value.
+`shape`:: Call `Font.shape_planned` on UTF-8 text with the default
+features. Prepare the plan before starting the clock.
 `labels`:: short labels, one per line of the text, each shaped with
 `Font.shape_planned` and the default features, the plan made once before
 the clock starts: the fixed cost of a shaping call, as a diagram or form
@@ -263,8 +264,19 @@ units per em; `cmap`: the sum of glyph index plus one over characters the
 font maps; `advance`: the sum of advances; `shape`: the sum over output
 glyphs of glyph index, cluster and advance including kerning), so the
 report can say whether each library produced the same result as roc-font.
-For `shape` this is a cheap agreement check on top of the conformance tests,
-not a replacement for them.
+A checksum can reveal a difference that needs a glyph-by-glyph
+comparison. Two optional corpus fonts exercise Apple layout tables.
+
+* On Jellee Roman, HarfBuzz and rustybuzz apply version 1 of `kern`.
+  roc-font follows OTS and drops it. See `corpus-fonts/jellee-kern-pairs`
+  in `tests/known-failures.json`.
+* On `TRAK.ttf`, the `morx` table changes the glyph for A from 2 to 5.
+  roc-font handles OpenType substitutions and leaves that glyph at 2.
+  The advances agree.
+
+To isolate either difference, shape the same text in HarfBuzz on a
+temporary copy without that table. Keep the original font and hash for
+the benchmark.
 
 Read the `read` ratios with care. HarfBuzz, ttf-parser and rustybuzz parse
 lazily: they check table bounds, often in constant time, and decode records

@@ -559,7 +559,7 @@ To turn each failure into a permanent regression:
      `## fuzz regression:` comment naming the target, the contract broken
      and the cause. It must fail before the fix and pass after.
   5. Fix the reader or shaper, then rerun this target with the same corpus.
-See docs/fuzzing.adoc, "Distilling failures".""",
+See docs/fuzzing.adoc, "Turn a failure into a regression test".""",
         file=sys.stderr,
     )
 

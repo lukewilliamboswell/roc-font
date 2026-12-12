@@ -15,12 +15,12 @@ labels. The positioning tables then select and stack the mark anchors.
 When a caller sets a smaller growth budget, further SARA AM characters
 stay intact and checked shaping reports `Growth` alongside the partial run.
 
-This slice covers modern OpenType Thai. Marks without a base are shaped
+The shaper handles modern OpenType Thai. Marks without a base are shaped
 as supplied and remain zero width when the font or inferred glyph class
 identifies them as marks. The shaper leaves dotted-circle insertion
-to the caller. Thai has no heuristic mark positioning where the font
-provides no applicable positioning. Lao and legacy private-use Thai
-font positioning are outside this slice.
+to the caller. Thai mark placement relies on the font’s positioning
+tables. The shaper has no special rules for Lao or legacy Thai fonts
+that encode glyphs in the private use area.
 
 The short model derives glyph order and clusters independently with
 both cluster levels. Native growth checks exercise repeated source
