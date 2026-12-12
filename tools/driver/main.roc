@@ -34,10 +34,7 @@ import Case
 main! : List(OsStr) => Try({}, _)
 main! = |args| {
 	explain = args.map(OsStr.display).contains("--explain")
-	input = match Stdin.read_to_end!() {
-		Ok(bytes) => Str.from_utf8_lossy(bytes)
-		Err(_) => ""
-	}
+	input = Str.from_utf8(Stdin.read_to_end!()?) ? InvalidRequestEncoding
 	var $fonts = Dict.with_capacity(16)
 	var $out = []
 	for line in input.split_on("\n") {
@@ -128,12 +125,12 @@ answer : Font, List(Str), Case.Request -> Str
 answer = |font, dropped, req|
 	match req.kind {
 		Read => if (dropped.is_empty()) "read:accept" else "read:drop=${Str.join_with(dropped, ",")}"
-		Width => Case.glyph_width(glyphs(font, req.settings, req.shaping, req.scalars))
+		Width => Case.glyph_width(glyphs(font, req))
 		Shape =>
 			if req.settings.font_size != 0 and req.settings.font_size != Font.units_per_em(font).to_u64() {
 				"unsupported:--font-size=${req.settings.font_size.to_str()}"
 			} else {
-				Case.serialize(req.settings, glyphs(font, req.settings, req.shaping, req.scalars))
+				Case.serialize(req.settings, glyphs(font, req))
 			}
 		Coords => "coords:${Str.join_with(Font.coordinates(font).map(|c| "${c.tag}=${c.value.to_str()}"), ",")}"
 		Advances(which) => Case.advances(ids(font, which).map(|g| Font.advance(font, g).to_i64()))
@@ -179,19 +176,23 @@ ids = |font, which|
 # hb-shape prints, and feature ranges count in the same units, as
 # hb-shape's do. A code point the font does not map is drawn with glyph
 # 0, as in hb-shape.
-glyphs : Font, Case.Settings, Case.Shaping, List(U32) -> List(Case.Glyph)
-glyphs = |font, settings, shaping, scalars| {
+glyphs : Font, Case.Request -> List(Case.Glyph)
+glyphs = |font, { settings, shaping, scalars, .. }| {
 	offsets = Case.utf8_offsets(scalars)
-	items = scalars.map_with_index(|scalar, i| { scalar, offset: if (settings.utf8) offsets.get(i) ?? 0 else i })
+	items = scalars.map_with_index(|scalar, i| { scalar, offset: if (settings.utf8) offsets.get(i) ?? crash "glyphs: missing UTF-8 offset" else i })
 	features = shaping.features.map(|f| Font.Feature.{ tag: f.tag, value: f.value, start: f.start, end: f.end })
 	options = Font.ShapeOptions.{ script: shaping.script, language: shaping.language, direction: shaping.direction, features, clusters: shaping.clusters }
 	shaped = Font.shape_scalars(font, Font.plan(font, options), items)
-	var $out = List.with_capacity(shaped.glyphs.len())
+	count = shaped.glyphs.len()
+	if shaped.advances.len() != count or shaped.offsets.len() != count or shaped.flags.len() != count or shaped.clusters.len() != count {
+		crash "glyphs: shaped run has misaligned lists"
+	}
+	var $out = List.with_capacity(count)
 	for i in 0..<shaped.glyphs.len() {
-		advance = shaped.advances.get(i) ?? { x: 0, y: 0 }
-		offset = shaped.offsets.get(i) ?? { x: 0, y: 0 }
-		unsafe_to_break = Font.is_unsafe_to_break(shaped.flags.get(i) ?? 0)
-		$out = $out.append({ glyph: (shaped.glyphs.get(i) ?? 0).to_u64(), cluster: (shaped.clusters.get(i) ?? 0).to_u64(), dx: offset.x.to_i64(), dy: offset.y.to_i64(), ax: advance.x.to_i64(), ay: advance.y.to_i64(), unsafe_to_break })
+		advance = shaped.advances.get(i) ?? crash "glyphs: missing advances entry"
+		offset = shaped.offsets.get(i) ?? crash "glyphs: missing offsets entry"
+		unsafe_to_break = Font.is_unsafe_to_break(shaped.flags.get(i) ?? crash "glyphs: missing flags entry")
+		$out = $out.append({ glyph: (shaped.glyphs.get(i) ?? crash "glyphs: missing glyphs entry").to_u64(), cluster: (shaped.clusters.get(i) ?? crash "glyphs: missing clusters entry").to_u64(), dx: offset.x.to_i64(), dy: offset.y.to_i64(), ax: advance.x.to_i64(), ay: advance.y.to_i64(), unsafe_to_break })
 	}
 	$out
 }

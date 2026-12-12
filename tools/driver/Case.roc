@@ -234,7 +234,7 @@ Case :: {}.{
 
 	## A feature range's end: `*` for the end of the text, or a decimal.
 	feature_end : Str -> Try(U64, {})
-	feature_end = |text| if (text == "*") Ok(18_446_744_073_709_551_615) else Case.decimal_digits(text)
+	feature_end = |text| if (text == "*") Ok(U64.highest) else Case.decimal_digits(text)
 
 	## `Font.Variation.weight` from a flag value: a CSS weight name or a
 	## decimal integer 0-65535.
@@ -285,7 +285,7 @@ Case :: {}.{
 			Err(_) => (body, "", False)
 		}
 		fraction_digits = fraction.to_utf8()
-		ok = (!has_point or !fraction_digits.is_empty()) and fraction_digits.len() <= 18 and whole.to_utf8().len() <= 10
+		ok = (!has_point or !fraction_digits.is_empty()) and fraction_digits.len() <= 18 and whole.count_utf8_bytes() <= 10
 		match (Case.decimal_digits(whole), Case.decimal_digits_or_empty(fraction)) {
 			(Ok(w), Ok(f)) if ok => {
 				var $scale = 1.I128
@@ -302,17 +302,19 @@ Case :: {}.{
 	## Decimal digits (at least one, at most 18) as a number.
 	decimal_digits : Str -> Try(U64, {})
 	decimal_digits = |text| {
-		digits = text.to_utf8()
-		var $value = 0.U64
-		var $ok = !digits.is_empty() and digits.len() <= 18
-		for b in digits {
-			if b >= '0' and b <= '9' {
-				$value = $value * 10 + (b - '0').to_u64()
-			} else {
-				$ok = False
-			}
+		# Reject long fields before multiplication. Even a rejected input
+		# must fit the accumulator at every step.
+		if text.is_empty() or text.count_utf8_bytes() > 18 {
+			return Err({})
 		}
-		if ($ok) Ok($value) else Err({})
+		var $value = 0.U64
+		for byte in text.to_utf8() {
+			if byte < '0' or byte > '9' {
+				return Err({})
+			}
+			$value = $value * 10 + (byte - '0').to_u64()
+		}
+		Ok($value)
 	}
 
 	decimal_digits_or_empty : Str -> Try(U64, {})
@@ -343,18 +345,10 @@ Case :: {}.{
 		}
 
 	decimal : Str -> Try(U64, [BadNumber])
-	decimal = |text| {
-		digits = text.to_utf8()
-		var $value = 0.U64
-		var $ok = !digits.is_empty() and digits.len() <= 9
-		for b in digits {
-			if b >= '0' and b <= '9' {
-				$value = $value * 10 + (b - '0').to_u64()
-			} else {
-				$ok = False
-			}
-		}
-		if ($ok) Ok($value) else Err(BadNumber)
+	decimal = |text| if text.count_utf8_bytes() > 9 {
+		Err(BadNumber)
+	} else {
+		Case.decimal_digits(text).map_err(|_| BadNumber)
 	}
 
 	## Code points from the request field: lower- or upper-case hexadecimal
@@ -389,29 +383,23 @@ Case :: {}.{
 	## One to `most` hexadecimal digits, either case, as a number.
 	hex_digits : Str, U64 -> Try(U64, {})
 	hex_digits = |word, most| {
-		digits = word.to_utf8()
-		var $value = 0.U64
-		var $ok = !digits.is_empty() and digits.len().to_u64() <= most
-		for b in digits {
-			d = if b >= '0' and b <= '9' {
-				Ok((b - '0').to_u64())
-			} else if b >= 'a' and b <= 'f' {
-				Ok((b - 'a').to_u64() + 10)
-			} else if b >= 'A' and b <= 'F' {
-				Ok((b - 'A').to_u64() + 10)
-			} else {
-				Err({})
-			}
-			match d {
-				Ok(v) => {
-					$value = $value * 16 + v
-				}
-				Err(_) => {
-					$ok = False
-				}
-			}
+		if word.is_empty() or word.count_utf8_bytes() > most or most > 16 {
+			return Err({})
 		}
-		if ($ok) Ok($value) else Err({})
+		var $value = 0.U64
+		for byte in word.to_utf8() {
+			digit = if byte >= '0' and byte <= '9' {
+				(byte - '0').to_u64()
+			} else if byte >= 'a' and byte <= 'f' {
+				(byte - 'a').to_u64() + 10
+			} else if byte >= 'A' and byte <= 'F' {
+				(byte - 'A').to_u64() + 10
+			} else {
+				return Err({})
+			}
+			$value = $value * 16 + digit
+		}
+		Ok($value)
 	}
 
 	## The UTF-8 byte offset of each scalar, followed by the total length, so
@@ -588,3 +576,12 @@ expect Case.flags("feature=liga:1:0") == Err("feature=liga:1:0")
 expect Case.flags("feature=:1:0:*") == Err("feature=:1:0:*")
 expect Case.flags("feature=liga:4294967296:0:*") == Err("feature=liga:4294967296:0:*")
 expect Case.flags("feature=liga:on:0:*") == Err("feature=liga:on:0:*")
+
+## Reject numbers wider than the protocol before accumulating them in a U64.
+expect Case.flags("face=18446744073709551616") == Err("face=18446744073709551616")
+
+## A feature value longer than a U64 is still a malformed flag.
+expect Case.flags("feature=liga:18446744073709551616:0:*") == Err("feature=liga:18446744073709551616:0:*")
+
+## A glyph id can have at most eight hexadecimal digits.
+expect Case.glyph_ids("10000000000000000") == Err(BadGlyphs)
