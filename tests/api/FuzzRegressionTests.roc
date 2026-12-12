@@ -71,3 +71,16 @@ expect {
 		Err(_) => False
 	}
 }
+
+## fuzz regression: font-ots. Increasing the post count takes the Pascal
+## string as another index. Report the count and both missing names.
+expect {
+	post = FontBuild.patch(FontBuild.post(0x00020000, [0, 1, 2, 258], ["x"]), 32, FontBuild.u16(5))
+	file = FontBuild.file([{ tag: "post", data: post }].concat(FontBuild.basic))
+	# The first table follows the 12-byte header and six records.
+	problems = [32.U32, 40, 42].map(|at| BadTable({ table: "post", offset: 108 + at }))
+	match (Font.from_bytes(file, Font.ReadOptions.{}), Font.from_bytes(file, Font.ReadOptions.{ strict: True })) {
+		(Err(first), Err(second)) => first == problems and second == problems
+		_ => False
+	}
+}

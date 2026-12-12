@@ -258,7 +258,12 @@ FontRead := {}.{
 	## Count reallocations and their full requests. Star includes memory
 	## already live on entry in the peak, including the input font.
 	check_read_cost! : Str, { small : Star.Stats, large : Star.Stats } => {}
-	check_read_cost! = |operation, { small, large }| {
+	check_read_cost! = |operation, sizes| FontRead.check_read_diagnostics!(operation, sizes, 0)
+
+	## A bad table can produce a list of problems where a valid one
+	## produces none. Bound both the input work and that output.
+	check_read_diagnostics! : Str, { small : Star.Stats, large : Star.Stats }, U64 => {}
+	check_read_diagnostics! = |operation, { small, large }, problems| {
 		cost = |stats| {
 			calls: stats.allocs + stats.reallocs,
 			requested: stats.requested_bytes,
@@ -266,8 +271,10 @@ FontRead := {}.{
 		}
 		base = cost(small)
 		used = cost(large)
-		if used.calls > 10 * base.calls + 256 or used.requested > 10 * base.requested + 4096 or used.peak > 10 * base.peak + 4096 {
-			crash "${operation} exceeded linear read costs ${Str.inspect({ small: base, large: used })}"
+		# Include growth and copying of the diagnostic list in the
+		# requested bytes. Only the current storage contributes to live bytes.
+		if used.calls > 10 * base.calls + 256 or used.requested > 10 * base.requested + 4096 + 384 * problems or used.peak > 10 * base.peak + 4096 + 128 * problems {
+			crash "${operation} exceeded linear read costs ${Str.inspect({ small: base, large: used, problems })}"
 		}
 	}
 

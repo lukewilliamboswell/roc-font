@@ -28,7 +28,14 @@ test! = |bytes| {
 	# the reference so both costs cover all the tables.
 	damaged = Star.measure!("large-read", || Font.from_bytes(large, Font.ReadOptions.{}))
 	Star.expect_no_leaks!(|| Font.from_bytes(large, Font.ReadOptions.{}))
-	FontRead.check_read_cost!("damaged font", { small: small_read, large: damaged.stats })
+	# In post 2, one count change can turn name bytes into indices
+	# and leave dozens of glyphs without a corresponding stored name.
+	problems = problems_of(damaged.value).len()
+	span = FontRead.table_span(large, tag)
+	if problems > span.end - span.start + 1 {
+		crash "diagnostics outgrew the damaged table"
+	}
+	FontRead.check_read_diagnostics!("damaged font", { small: small_read, large: damaged.stats }, problems)
 	Fuzz.keep
 }
 
