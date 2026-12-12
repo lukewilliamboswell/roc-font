@@ -15,83 +15,58 @@ import "fonts/FiraCode-Regular.ttf" as mono_file : List(U8)
 import "fonts/FiraCode-Bold.ttf" as mono_bold_file : List(U8)
 import "fonts/FiraCode-OFL.txt" as mono_licence_file : Str
 
-## A font read from TrueType or OpenType bytes, ready to measure and shape
-## text. Read it once with `from_bytes`; every query and every shaping call
-## on it then succeeds.
+## Measure and shape text with a built-in font (`sans`, `serif` or `mono`)
+## or read your own TrueType or OpenType file once with `from_bytes`.
 ##
-## Everything is in font units: integers in the font's own grid of
-## `units_per_em` units to the em. Divide by `units_per_em` and multiply by
-## the font size for pixels or points; rounding to a device grid is left to
-## the caller, because every consumer rounds differently.
+## Use `width` for the horizontal advance of a string. To scale a distance
+## from font units to pixels or points, multiply by the font size and
+## divide by `units_per_em`. Round only when your renderer needs it.
 ##
-## Glyph ids are `U32`. Text is a `Str`, and shaping reports which part of
-## the text each glyph draws as UTF-8 byte offsets into it (clusters).
-##
-## Three static font families are built in: `sans`, `serif` and `mono`.
-## Each has a genuine Bold face; sans and serif also have Italic and
-## Bold Italic faces. Use named constants such as `sans_bold` for styles.
-## Any other font is read from its bytes with `from_bytes`. The bytes are
-## never trusted; `from_bytes` reports everything wrong with a file it
-## cannot use.
-##
-## Where to start:
-##
-## - How wide is a string? `width` (or `width_planned`, with options).
-## - Which glyphs draw it, where? `shape`, which gives a `Run`.
-## - Shaping many strings the same way? Make a `plan` once and use
-##   `shape_planned`.
-## - A font of your own? `from_bytes`, and `describe_problem` for anything
-##   wrong with it.
-## - Text as UTF-8 bytes (read from a file or the network)? Make it a
-##   `Str` with `Str.from_utf8` and shape that: clusters are then offsets
-##   into the bytes. Bytes that may not be valid UTF-8 can be decoded by
-##   the caller and shaped with `shape_scalars`, each scalar with the
-##   byte offset it starts at, so clusters still point into the bytes.
-##
+## ```roc
+## units = Font.sans.width("Hello, world!") # 12111
+## pixels = units.to_dec() * 16 / Font.sans.units_per_em().to_dec() # 94.6171875
 ## ```
-## units = Font.width(Font.sans, "Hello, world!") # 12111
-## pixels = (units * 16).to_dec() / Font.units_per_em(Font.sans).to_dec() # 94.6171875 at 16 px
-## ```
+##
+## Use `shape` for the glyphs to draw and their positions. A `Run` links
+## each glyph to its text by a cluster, a UTF-8 byte offset in the string.
+## For offsets into a larger paragraph, use `shape_scalars_checked`.
+##
+## To reuse shaping options across strings, make a `plan` and pass it
+## to `shape_planned` or `width_planned`. Use `shape_checked` when you
+## need to know whether a work limit affected the result.
 Font :: { face : Face }.{
 
 	# ------------------------------------------------------------ reading
 
-	## How to read a font file.
+	## Choose a face and how to handle problems when reading its bytes.
 	##
-	## - `face`: which font of a collection (a `.ttc` file) to read, from 0.
-	##   A single font file has only face 0.
-	## - `strict`: reject the font for any problem, for a file you will pass
-	##   on (embed in a PDF, say) and want to work everywhere. By default
-	##   reading is lenient, as browsers are: a font reads exactly when a browser would
-	##   draw it. A broken table a browser rejects the font for (including
-	##   substitutions, positioning, names, `OS/2` and `post`) rejects it
-	##   here too; what a browser leaves out is left out and reported by
-	##   `dropped`: a faulty legacy `kern` table, a faulty `avar`, or faulty
-	##   variation data, which drops all of the font's variations (it then
-	##   reads as its default design).
-	## - `limits`: bounds on the work and memory a file may ask for.
+	## - `face` selects a font in a collection, counting from 0. The default
+	##   reads the first face. A single font file has only face 0.
+	## - `strict` defaults to `False`. Lenient reading skips damaged optional
+	##   data and reports it through `dropped`. Set `strict: True` to reject
+	##   the file on any reported problem. Both modes reject a broken
+	##   required table or malformed substitution or positioning structure.
+	## - `limits` bounds the file size, face count and shaping work.
 	ReadOptions := { face : U32 ?? 0, strict : Bool ?? False, limits : Limits ?? Limits.{} }
 
-	## Bounds on what a font file may ask for. Exceeding one is an
-	## `OverLimit` problem naming the field, never a crash.
+	## Set resource limits for reading and shaping. The first three fields
+	## apply during reading and report `OverLimit` with the field name.
 	##
-	## - `max_bytes`: the largest file accepted.
-	## - `max_faces`: the most faces a collection may hold.
-	## - `max_lookups`: the most substitution or positioning lookups a table
-	##   may list; a table with more is left out and reported by `dropped`
-	##   (or, when strict, rejects the font).
-	## - `max_depth`: how deeply contextual substitutions may call further
-	##   substitutions while shaping.
-	##
-	## The defaults (256 MiB, 1024 faces, 16384 lookups, depth 64) admit
-	## every real font with room to spare.
+	## - `max_bytes` (256 MiB) rejects a larger file.
+	## - `max_faces` (1024) rejects a file with more faces.
+	## - `max_lookups` (16384) bounds the groups of rules, called lookups,
+	##   in each substitution or positioning table. Lenient reading drops
+	##   the affected table. Strict reading rejects the file.
+	## - `max_depth` (64) limits nested substitutions during shaping.
+	##   A checked shaping call reports `Depth` in `OverBudget` if a rule
+	##   would exceed it.
 	Limits := { max_bytes : U64 ?? 268_435_456, max_faces : U32 ?? 1024, max_lookups : U32 ?? 16_384, max_depth : U32 ?? 64 }
 
 	## Why bytes could not be read as a font, or what lenient reading left
 	## out.
 	##
-	## - `NotAFont`: too short, or not a TrueType, OpenType or collection
-	##   signature.
+	## - `NotAFont`: unrecognised signature, incomplete header or invalid
+	##   table directory.
 	## - `NoSuchFace`: `ReadOptions.face` is not below the collection's face
 	##   count.
 	## - `OverLimit`: the `Limits` field that was exceeded.
@@ -115,15 +90,16 @@ Font :: { face : Face }.{
 		NoUnicodeMapping,
 	]
 
-	## Read a font file. Every independent problem is reported at once.
+	## Read one face and reuse it for measurements and shaping. On failure
+	## the list includes all independent problems the reader found.
+	## On success, check `dropped` for optional data the reader skipped.
 	##
-	## ```
+	## ```roc
 	## font = Font.from_bytes(bytes, Font.ReadOptions.{})?
-	## pdf_font = Font.from_bytes(bytes, Font.ReadOptions.{ strict: True })?
 	## ```
 	##
-	## The font measures at `Variation.{}` (Regular weight) until `at` moves
-	## it.
+	## A variable font starts at `Variation.{}` (Regular weight, Normal
+	## width and the font's default optical size). Use `at` to change it.
 	from_bytes : List(U8), ReadOptions -> Try(Font, List(Problem))
 	from_bytes = |bytes, options| {
 		limits = options.limits
@@ -134,8 +110,9 @@ Font :: { face : Face }.{
 		}
 	}
 
-	## How many faces a file holds. A single font file has one face.
-	## Collections use a complete version 1.0 or 2.0 TTC header.
+	## Inspect the header before choosing a face. A single font reports 1.
+	## A collection needs a complete version 1.0 or 2.0 header. A valid
+	## count alone says nothing about the tables of any face.
 	face_count : List(U8) -> Try(U32, [NotAFont])
 	face_count = |bytes|
 		match Face.face_count(bytes) {
@@ -143,26 +120,23 @@ Font :: { face : Face }.{
 			Err(NotAFont) => Err(NotAFont)
 		}
 
-	## What lenient reading left out, and why; empty when nothing was left
-	## out. A problem in a font's variation data names the table where it
-	## was found; all of the font's variations are then left out.
+	## Inspect problems that lenient reading allowed. An empty list means
+	## the reader reported no problems. A damaged `MATH` table, for example,
+	## leaves the font usable for ordinary text.
+	##
+	## A broken axis map (`avar` version 1) leaves the axes usable without
+	## remapping. Version 2 or a problem in other variation data disables
+	## variations together, leaving the font at its stored design values.
 	dropped : Font -> List(Problem)
 	dropped = |font| Face.dropped(font.face)
 
-	## A problem in plain English, for a message or a log: what is wrong and
-	## where (the table and, for a damaged one, the byte offset in the
-	## file).
+	## Format a problem for a message or log. For example, a damaged table
+	## gives "the GSUB table is damaged at byte 1234 of the file". Match
+	## on `Problem` to handle different kinds of failure in code.
 	##
+	## ```roc
+	## messages = problems.map(Font.describe_problem)
 	## ```
-	## match Font.from_bytes(bytes, Font.ReadOptions.{}) {
-	##     Ok(font) => ...
-	##     Err(problems) => Str.join_with(problems.map(Font.describe_problem), "; ")
-	## }
-	## ```
-	##
-	## gives, for example, "the GSUB table is damaged at byte 1234 of the
-	## file". Match on `Problem` instead when a program acts on the kind of
-	## problem.
 	describe_problem : Problem -> Str
 	describe_problem = |problem|
 		match problem {
@@ -225,9 +199,11 @@ Font :: { face : Face }.{
 			Err(Missing) => Err(Missing)
 		}
 
-	## A glyph's advance width at the font's location. Advances above
-	## the range of `I32` are held at its upper limit. A glyph id past
-	## the font has an advance of 0.
+	## Get a glyph's horizontal advance in font units, before kerning.
+	## In a variable font, `HVAR` adjusts the base advance. Without `HVAR`
+	## the base advance stays fixed even when the outline varies.
+	## Advances above the range of `I32` are held at its upper limit.
+	## A glyph id past the font has an advance of 0.
 	advance : Font, U32 -> I32
 	advance = |font, id| Face.advance(font.face, Face.current(font.face), id.to_u64())
 
@@ -271,8 +247,8 @@ Font :: { face : Face }.{
 	## Use it to offer the choices to users, or to check for a feature
 	## before relying on it.
 	##
-	## ```
-	## Font.features(Font.mono).contains("calt") # True
+	## ```roc
+	## Font.mono.features().contains("calt") # True
 	## ```
 	##
 	## Every feature the font's substitution and positioning tables
@@ -366,13 +342,13 @@ Font :: { face : Face }.{
 	## italic correction. Equation layout chooses repeats and overlaps.
 	MathAssembly : { italic_correction : I64, parts : List(MathPart) }
 
-	## Height thresholds and corner kern values, in font units. There is
-	## one more value than threshold; `math_kern` selects the value at a
-	## correction height without requiring callers to search this list.
+	## Height thresholds and corner kern values, in font units. A stored
+	## table has one more value than threshold. Both lists are empty for
+	## a missing corner.
 	MathKernTable : { heights : List(I64), values : List(I64) }
 
 	## Whether the font supplies mathematical typesetting data (`MATH`).
-	## An unrecognized MATH major version is treated as absent. Newer
+	## An unrecognised MATH major version is treated as absent. Newer
 	## minor revisions of major version 1 can supply the known data.
 	## A damaged optional MATH table is left out and reported by `dropped`
 	## in lenient reading, and rejects the font in strict reading.
@@ -391,7 +367,7 @@ Font :: { face : Face }.{
 	math_italic_correction : Font, U32 -> [Present(I64), Absent]
 	math_italic_correction = |font, id| TableMath.italic_correction(font.face.math, id)
 
-	## The stored horizontal position for centering an accent over a glyph,
+	## The stored horizontal position for centring an accent over a glyph,
 	## in font units, or `Absent`. A layout engine may fall back to half
 	## the advance; the query preserves absence for callers choosing policy.
 	math_top_accent_attachment : Font, U32 -> [Present(I64), Absent]
@@ -401,9 +377,10 @@ Font :: { face : Face }.{
 	math_extended_shape : Font, U32 -> Bool
 	math_extended_shape = |font, id| TableMath.extended_shape(font.face.math, id)
 
-	## Corner kerning at a correction height, in font units, at the selected
-	## variation location. Missing corner data gives the format's zero value.
-	## Mathematical kerning is distinct from ordinary text pair kerning.
+	## Adjust the space between a glyph and a mathematical script at the
+	## given corner and height. Both the height and the result use font
+	## units. An exact threshold selects the following range. A missing
+	## corner gives zero.
 	math_kern : Font, U32, MathCorner, I64 -> I64
 	math_kern = |font, id, corner, height| TableMath.kern(font.face.math, id, corner, height)
 
@@ -430,23 +407,16 @@ Font :: { face : Face }.{
 
 	# ------------------------------------------------------------ variations
 
-	## Where to measure a variable font: its weight, width and optical size,
-	## and any other axis by its tag.
+	## Select a location along the axes of a variable font. The font
+	## ignores unknown axes and clamps each value to its axis range.
 	##
-	## - `weight` and `width` follow CSS (`font-weight`, `font-stretch`).
-	## - `optical_size`: the font's own default, or `Size(px)` for text drawn
-	##   at that size, as a browser sets it.
-	## - `axes`: values for any axis, such as `{ tag: "GRAD", value: 50 }`.
-	##   They apply after the named fields and override them, like CSS
-	##   `font-variation-settings`; a later entry for one tag wins. A tag
-	##   that is not four bytes, or that the font lacks, is ignored.
-	##
-	## The default, `Variation.{}`, is Regular weight and Normal width at
-	## the font's own optical size: what a browser draws for text with no
-	## weight or width set, and where every font starts. Values outside an
-	## axis's range are clamped to it, as the format defines. Named fields
-	## apply only to axes the font has, and a font without variations
-	## ignores them all.
+	## - `weight` and `width` follow CSS `font-weight` and `font-stretch`.
+	##   They default to `Regular` (400) and `Normal` (100 percent).
+	## - `optical_size` defaults to the font's own value. Pass `Size(px)`
+	##   to set the optical size to the text size in CSS pixels.
+	## - `axes` overrides the named fields. Each entry gives a four-byte
+	##   tag and a value in design units, such as `{ tag: "GRAD", value: 50 }`.
+	##   The last entry for a tag wins. Other tag lengths have no effect.
 	Variation := { weight : Weight ?? Regular, width : Width ?? Normal, optical_size : OpticalSize ?? FontDefault, axes : List({ tag : Str, value : Dec }) ?? [] }
 
 	## CSS weights: `Thin` is 100, `Regular` 400, `Bold` 700, `Black` 900,
@@ -467,20 +437,21 @@ Font :: { face : Face }.{
 	## its range in the axis's own units.
 	Axis : { tag : Str, min : Dec, default : Dec, max : Dec }
 
-	## The font at another point of its variation space. Every query and
-	## shaping call on the result measures there: advances, metrics, glyph
-	## boxes and kerning vary. Cheap: the font's tables are shared.
+	## Measure and shape at a new location in a variable font. The result
+	## shares the prepared tables. Each call starts from `Variation.{}`,
+	## so supply every setting you want to keep. Static fonts, including
+	## all built-in faces, ignore these settings.
 	##
-	## ```
-	## bold = Font.at(font, Font.Variation.{ weight: Bold })
+	## ```roc
+	## bold = font.at(Font.Variation.{ weight: Bold })
 	## ```
 	##
-	## A font is read at `Variation.{}`, as a browser draws it. To measure
-	## the font's own default design instead (what a PDF embeds), give every
-	## axis its default:
+	## The font's own design may have a different weight from Regular.
+	## To select that design, use the default value of each axis.
 	##
-	## ```
-	## design = Font.at(font, Font.Variation.{ axes: Font.axes(font).map(|axis| { tag: axis.tag, value: axis.default }) })
+	## ```roc
+	## defaults = font.axes().map(|axis| { tag: axis.tag, value: axis.default })
+	## design = font.at(Font.Variation.{ axes: defaults })
 	## ```
 	at : Font, Variation -> Font
 	at = |font, variation| { face: Face.moved_to(font.face, variation.weight, variation.width, variation.optical_size, variation.axes) }
@@ -493,7 +464,7 @@ Font :: { face : Face }.{
 	## The designs a variable font names (such as `Bold` or `Condensed
 	## Light`), in the font's order, each with its value on every axis;
 	## empty for a static font. Move to one with
-	## `Font.at(font, Font.Variation.{ axes: instance.axes })`. The name is
+	## `font.at(Font.Variation.{ axes: instance.axes })`. The name is
 	## empty when the font does not store it.
 	instances : Font -> List({ name : Str, axes : List({ tag : Str, value : Dec }) })
 	instances = |font| Face.instances(font.face)
@@ -538,28 +509,26 @@ Font :: { face : Face }.{
 	## a value, over the whole text or over the characters whose cluster
 	## offsets lie in `start ..< end` (UTF-8 byte offsets for `shape`; the
 	## given offsets for `shape_scalars`). The default range is the whole
-	## text: `end` defaults to the largest `U64`, past every offset.
+	## text, with `start` set to 0 and `end` to the largest `U64`.
 	##
 	## ```
 	## no_ligatures = Font.Feature.{ tag: "liga", value: 0 }
 	## small_caps = Font.Feature.{ tag: "smcp", start: 4, end: 9 }
 	## ```
 	##
-	## The tag is the feature's four-letter OpenType name; `features` lists
+	## The tag is the feature's four-byte OpenType name; `features` lists
 	## those a font offers, and a tag it does not offer changes nothing. A
 	## value above 1 chooses that alternate where the feature offers
 	## several (`salt` with value 2 is the second).
 	Feature := { tag : Str, value : U32 ?? 1, start : U64 ?? 0, end : U64 ?? 18_446_744_073_709_551_615 }
 
-	## Bounds on shaping work, per input character, never below 16384 in
-	## all: `growth` bounds how many glyphs the run may grow to (64 per
-	## character by default) and `operations` how many substitutions
-	## contextual rules may call (1024 per character by default); these are
-	## HarfBuzz's factors. The defaults never bind on a real font; only a
-	## font built to make shaping work without end reaches them. Past a
-	## bound, substitution stops where it is: `shape` and the other shaping
-	## calls return the run made so far (which still draws the whole text),
-	## and `shape_checked` says so (see `Budget`).
+	## Bound shaping work for a run of `n` input scalars. The growth limit
+	## is `max(16384, growth * n)` glyphs (default factor 64). Contextual
+	## rules can request up to `max(16384, operations * n)` nested
+	## substitutions (default factor 1024).
+	##
+	## If a limit prevents a change, `shape` returns the resulting run.
+	## Use `shape_checked` or `shape_traced` to see which limits applied.
 	ShapeLimits := { growth : U32 ?? 64, operations : U32 ?? 1024 }
 
 	## Adjacent logical text used when shaping an Arabic item inside a
@@ -572,23 +541,23 @@ Font :: { face : Face }.{
 	## across a style or font boundary within the same line.
 	ArabicContext := { before : Str ?? "", after : Str ?? "" }
 
-	## How to shape.
+	## Shape one run of text with a single script, language and direction.
+	## Split mixed text into runs before shaping. Empty options select
+	## Latin, left to right, with no language preference.
 	##
-	## - `script`: the text's ISO 15924 script code, such as `Latn`, `Grek`,
-	##   `Cyrl` or `Arab`. Empty is Latin, as a browser shapes text whose
-	##   script it is not told. roc-font does not detect scripts; split text
-	##   into runs of one script (with the `unicode` package) first.
-	## - `language`: a BCP 47 language tag, such as `en`, `tr` or `sr-Latn`,
-	##   which can select the font's language-specific forms. Empty is none.
-	##   `-x-hbot` and `-x-hbsc` private-use subtags give raw OpenType
-	##   language and script tags, as in HarfBuzz.
-	## - `direction`, `features`, `clusters`, `limits` and
-	##   `arabic_context`: see their types.
-	##   The browser defaults for the direction always apply (ligatures,
-	##   contextual forms and kerning, among others) unless a `Feature`
-	##   turns one off; `features` lists only the changes.
+	## - `script` takes an ISO 15924 code such as `Latn`, `Grek`, `Cyrl`
+	##   or `Arab`. `direction` follows the script unless you override it.
+	## - `language` takes a BCP 47 tag such as `en`, `tr` or `sr-Latn` to
+	##   select language-specific forms. The private-use subtags `-x-hbot`
+	##   and `-x-hbsc` supply raw OpenType language and script tags.
+	## - `features` changes the defaults, which include standard ligatures,
+	##   contextual forms and kerning. See `Feature` for byte ranges.
+	## - `clusters` defaults to `Graphemes`. See `ClusterLevel`.
+	## - `limits` bounds growth and nested substitutions. See `ShapeLimits`.
+	## - `arabic_context` supplies neighbouring text for joining across
+	##   style or font changes. Both sides default to empty.
 	##
-	## HarfBuzz's default shaping rules select canonical forms the font
+	## The default shaping rules select canonical forms the font
 	## maps, mirror brackets in right-to-left text, usually hide
 	## default-ignorable characters and derive missing space widths. Hebrew,
 	## modern horizontal Arabic, horizontal Thai and modern Devanagari Hindi
@@ -597,45 +566,32 @@ Font :: { face : Face }.{
 	## vowel and a mark before the font's positioning rules apply.
 	ShapeOptions := { script : Str ?? "", language : Str ?? "", direction : Direction ?? FromScript, features : List(Feature) ?? [], clusters : ClusterLevel ?? Graphemes, limits : ShapeLimits ?? ShapeLimits.{}, arabic_context : ArabicContext ?? ArabicContext.{} }
 
-	## A shaped run, one entry per glyph in each list, in visual order (left
-	## to right, also for right-to-left text):
+	## Draw the glyphs from left to right on the page, even for right-to-left
+	## text. Each list describes the same glyph at index `i`. Draw it at the
+	## pen position plus its offset, then move the pen by its advance.
 	##
-	## - `glyphs`: glyph ids;
-	## - `advances`: how far each glyph moves the pen, in font units;
-	## - `offsets`: where to draw each glyph relative to the pen;
-	## - `clusters`: the UTF-8 byte offset in the text of the first character
-	##   each glyph draws (for `shape_scalars`, the offset given with it),
-	##   never clamped;
-	## - `flags`: facts about each glyph, read with `is_unsafe_to_break`
-	##   (bit 0: breaking the text at the start of the glyph's cluster would
-	##   change the glyphs on either side, so both sides must be shaped
-	##   again) and `is_missing` (bit 1: glyph 0 drawn for a character the
-	##   font does not map, where a browser would fall back to another font).
+	## - `glyphs` contains the glyph ids.
+	## - `advances` and `offsets` use font units, with positive y up.
+	## - `clusters` contains UTF-8 byte offsets into the string or the
+	##   original offsets supplied with scalars. Use `cluster_ranges`
+	##   to find the part of the text each glyph draws.
+	## - `flags` records where a break requires reshaping (`is_unsafe_to_break`,
+	##   bit 0) and which glyphs are missing (`is_missing`, bit 1).
 	##
-	## `cluster_ranges` gives the part of the text each glyph draws.
+	## Empty text gives five empty lists. For strings and for scalars with
+	## nondecreasing offsets, clusters never decrease in a left-to-right
+	## run or increase in a right-to-left run. Glyphs in one cluster are
+	## adjacent. When shaping merges characters into a cluster, they share
+	## a single start offset from the input.
 	##
-	## What every run guarantees (for `shape_scalars`, when the offsets
-	## given increase):
+	## An unmapped character normally produces glyph 0 with the missing
+	## flag. A substitution can replace it. A glyph 0 supplied by the
+	## character map or by a substitution counts as present.
 	##
-	## - Clusters never decrease from glyph to glyph in a left-to-right run
-	##   and never increase in a right-to-left one, and the glyphs of one
-	##   cluster are adjacent. A cluster's glyphs draw the characters from
-	##   its offset up to the next larger cluster offset (or the end of the
-	##   text), so slicing the text at cluster offsets never splits what a
-	##   glyph draws.
-	## - Every cluster is the offset of a character of the text. A character
-	##   with no glyph of its own (joined into a ligature, or removed by a
-	##   substitution) is drawn by the cluster it was merged into.
-	## - An ordinary character the font does not map is drawn with glyph 0
-	##   and marked missing (`is_missing`). A font substitution can replace
-	##   that glyph. Default-ignorable characters such as the soft hyphen
-	##   usually produce a zero-advance space glyph, or no glyph when the
-	##   font has no space. A font substitution for a mapped
-	##   default-ignorable character can produce a visible glyph that
-	##   participates in positioning. A glyph 0 supplied by the font's
-	##   character map or a substitution is treated as present.
-	## - Empty text gives a run of empty lists; glyph ids past the font have
-	##   an advance of 0.
+	## Default-ignorable characters such as the soft hyphen usually give
+	## a zero-advance space glyph, or no glyph if the font lacks a space.
+	## A substitution for a mapped default-ignorable character can produce
+	## a visible glyph that participates in positioning.
 	Run : { glyphs : List(U32), advances : List({ x : I32, y : I32 }), offsets : List({ x : I32, y : I32 }), clusters : List(U64), flags : List(U8) }
 
 	## Which substitution produced a glyph of a run shaped by
@@ -677,21 +633,18 @@ Font :: { face : Face }.{
 	## ligature joined.
 	GlyphOrigin : [Mapped, Substituted({ feature : Str }), Ligature({ feature : Str, components : U32 }), Multiple({ feature : Str }), Inserted({ feature : Str })]
 
-	## A bound that stopped substitution before it finished: `Growth` and
-	## `Operations` are the `ShapeLimits` fields, and `Depth` is
-	## `Limits.max_depth`, how deeply contextual substitutions may call
-	## further substitutions (a reading option, because it guards the
-	## work a font file may ask for).
+	## Which limit prevented a shaping step. `Growth` bounds run expansion,
+	## `Operations` counts nested substitution calls, and `Depth` limits
+	## how deeply they can nest.
 	Budget : [Growth, Operations, Depth]
 
 	## The choices `ShapeOptions` make for one font, worked out once. Plan
 	## once and shape many times with `shape_planned`.
 	##
-	## A plan keeps the feature lookups selected at the font's location
-	## when you make it. Shaping at another location of that font uses
-	## those lookups with advances and positioning values from the new
-	## location. Make a new plan to select lookups at the new location.
-	## With a different font file, the run is defined but meaningless.
+	## Reuse a plan only with the face you made it for. Moving a variable
+	## font with `at` changes advances and positioning values, but the plan
+	## keeps the rules selected at the original location. Make a new plan
+	## to select rules for the new location.
 	ShapePlan :: { plan : Shaper.Plan }
 
 	## Work out a plan for shaping with these options, to shape or measure
@@ -699,8 +652,8 @@ Font :: { face : Face }.{
 	## others that take a plan) without working out the options each time.
 	##
 	## ```
-	## plan = Font.plan(font, Font.ShapeOptions.{ script: "Grek", language: "el" })
-	## runs = lines.map(|line| Font.shape_planned(font, plan, line))
+	## plan = font.plan(Font.ShapeOptions.{ script: "Grek", language: "el" })
+	## runs = lines.map(|line| font.shape_planned(plan, line))
 	## ```
 	plan : Font, ShapeOptions -> ShapePlan
 	plan = |font, options| {
@@ -710,13 +663,12 @@ Font :: { face : Face }.{
 		{ plan: Shaper.plan_with_clusters(font.face, { script: options.script, language: options.language, direction: options.direction, features: chosen, growth: limits.growth.to_u64(), operations: limits.operations.to_u64(), arabic_context: { before: context.before, after: context.after } }, options.clusters) }
 	}
 
-	## Shape text: the glyphs that draw it, where, and which part of the
-	## text each draws. Use it to draw text, or to map between glyphs and
-	## text (a cursor, a selection, a line break); for a width alone,
-	## `width` is shorter.
+	## Shape one string in logical order. Use the returned positions for
+	## drawing and the clusters to map selections back to the text.
+	## For the total horizontal advance alone, use `width`.
 	##
-	## ```
-	## run = Font.shape(font, "office -> home", Font.ShapeOptions.{})
+	## ```roc
+	## run = font.shape("office -> home", Font.ShapeOptions.{})
 	## ```
 	shape : Font, Str, ShapeOptions -> Run
 	shape = |font, text, options| Font.shape_planned(font, Font.plan(font, options), text)
@@ -726,21 +678,12 @@ Font :: { face : Face }.{
 	shape_planned : Font, ShapePlan, Str -> Run
 	shape_planned = |font, shape_plan, text| Shaper.shape(font.face, Face.current(font.face), shape_plan.plan, Shaper.decode(text))
 
-	## Shape text with a plan, and say whether shaping finished. `Ok` holds
-	## the run `shape_planned` gives. When a bound stopped substitution
-	## early, the result is `OverBudget` with the run made so far (total
-	## and finite, still drawing the whole text) and every bound that
-	## stopped it; raise those bounds (`ShapeLimits` in the plan's options,
-	## `Limits.max_depth` when reading) to shape further. On a real font
-	## the defaults never bind, so this matters where fonts come from
-	## untrusted sources.
-	##
-	## ```
-	## match Font.shape_checked(font, plan, text) {
-	##     Ok(run) => run
-	##     Err(OverBudget({ run, budgets })) => ...
-	## }
-	## ```
+	## Check whether shaping ran within its limits. `Ok` holds the same
+	## run as `shape_planned`. `Err(OverBudget({ run, budgets }))` gives
+	## the run produced under those limits and lists each bound reached.
+	## To change `Growth` or `Operations`, make another plan with different
+	## `ShapeLimits`. To change `Depth`, read the font with a different
+	## `Limits.max_depth`.
 	shape_checked : Font, ShapePlan, Str -> Try(Run, [OverBudget({ run : Run, budgets : List(Budget) })])
 	shape_checked = |font, shape_plan, text| {
 		shaped = Shaper.shape_items(font.face, Face.current(font.face), shape_plan.plan, Shaper.decode(text))
@@ -768,7 +711,7 @@ Font :: { face : Face }.{
 	## gives the preceding and current starts in the caller's coordinates.
 	ScalarInputProblem : [InvalidScalar(U32), DecreasingOffset({ previous : U64, offset : U64 })]
 
-	## Shape a caller-itemized run and report whether shaping finished.
+	## Check the input and shaping limits for one run of scalars.
 	## Pass Unicode scalar values in logical order with nondecreasing `U64`
 	## starts. Starts can be shared and can be absolute paragraph byte
 	## offsets. Shaping may coalesce clusters at a supplied start.
@@ -798,7 +741,7 @@ Font :: { face : Face }.{
 		}
 	}
 
-	## Shape a caller-itemized run as `shape_scalars_checked` does and
+	## Check a run of scalars as `shape_scalars_checked` does and
 	## report each glyph's substitution origin as `shape_traced` does.
 	## Origins align with the run's glyphs in `Ok` and `OverBudget`.
 	shape_scalars_traced : Font, ShapePlan, List({ scalar : U32, offset : U64 }) -> Try({ run : Run, origins : List(GlyphOrigin) }, [InvalidInput({ index : U64, reason : ScalarInputProblem }), OverBudget({ run : Run, origins : List(GlyphOrigin), budgets : List(Budget) })])
@@ -816,22 +759,12 @@ Font :: { face : Face }.{
 		}
 	}
 
-	## Shape text as `shape_planned` does, and also say which substitution
-	## produced each glyph (see `GlyphOrigin`) and whether shaping
-	## finished, as `shape_checked` says it: one call for a caller that
-	## needs both. `origins` has one entry per glyph, in the run's (visual)
-	## order. The run is the one `shape_planned` gives; only this
-	## call pays for the origins (one more list, and naming the features of
-	## the plan's substitution steps). When a bound stopped substitution
-	## early, the result is `OverBudget` with the run and origins made so
-	## far and every bound that stopped it.
+	## Find out how each glyph was produced. This adds one `GlyphOrigin`
+	## per glyph to the result of `shape_checked`, in the same visual order
+	## as `run.glyphs`. Both `Ok` and `OverBudget` include `origins`.
 	##
-	## ```
-	## match Font.shape_traced(font, plan, "fi") {
-	##     Ok({ run, origins }) => origins # [Ligature({ feature: "liga", components: 2 })] in a font with an fi ligature
-	##     Err(OverBudget({ run, origins, budgets })) => ...
-	## }
-	## ```
+	## For example, shaping "fi" in `serif` with default options gives
+	## one origin, `Ligature({ feature: "liga", components: 2 })`.
 	shape_traced : Font, ShapePlan, Str -> Try({ run : Run, origins : List(GlyphOrigin) }, [OverBudget({ run : Run, origins : List(GlyphOrigin), budgets : List(Budget) })])
 	shape_traced = |font, shape_plan, text| {
 		shaped = Shaper.shape_items(font.face, Face.current(font.face), shape_plan.plan, Shaper.decode(text))
@@ -843,12 +776,12 @@ Font :: { face : Face }.{
 		}
 	}
 
-	## How wide text is, in font units: the sum of the advances of the run
-	## `shape` gives with the default options (ligatures, kerning and the
-	## other browser defaults). For other options, use `width_planned`.
+	## Measure text in font units by adding the horizontal advances after
+	## shaping with default options, including ligatures and kerning.
+	## For other options, use `width_planned`.
 	##
 	## ```
-	## units = Font.width(Font.sans, "Hello, world!") # 12111, at 2048 units to the em
+	## units = Font.sans.width("Hello, world!") # 12111, at 2048 units to the em
 	## ```
 	##
 	## A total beyond the range of `I32` is held at its limit.
@@ -860,8 +793,8 @@ Font :: { face : Face }.{
 	## of `I32` as `width` is.
 	##
 	## ```
-	## tabular = Font.plan(font, Font.ShapeOptions.{ features: [Font.Feature.{ tag: "tnum" }] })
-	## Font.width_planned(font, tabular, "1111") == Font.width_planned(font, tabular, "0000")
+	## tabular = Font.sans.plan(Font.ShapeOptions.{ features: [Font.Feature.{ tag: "tnum" }] })
+	## Font.sans.width_planned(tabular, "1111") == Font.sans.width_planned(tabular, "0000")
 	## ```
 	width_planned : Font, ShapePlan, Str -> I32
 	width_planned = |font, shape_plan, text| {
@@ -870,44 +803,35 @@ Font :: { face : Face }.{
 		total.max(-2147483648).min(2147483647).to_i32_wrap()
 	}
 
-	## Whether a glyph's entry in `Run.flags` says the text must not be
-	## broken at the start of the glyph's cluster without shaping both sides
-	## again: a ligature, kerning or contextual form spans the break, so the
-	## glyphs on either side would change. Breaking elsewhere lets a line
-	## breaker reuse the run's glyphs as they are.
-	##
-	## ```
-	## safe_breaks = run.flags.map(|flags| !Font.is_unsafe_to_break(flags))
-	## ```
+	## Check whether a break at the start of this glyph's cluster requires
+	## shaping both sides again. Kerning and contextual forms can span a
+	## break. Use this flag after choosing a possible break in the text.
 	is_unsafe_to_break : U8 -> Bool
 	is_unsafe_to_break = |flags| flags.bitwise_and(1) != 0
 
-	## Whether a glyph's entry in `Run.flags` says the glyph is glyph 0
-	## drawn for a character the font does not map: where a browser would
-	## draw the character with another font.
+	## Check the missing-glyph flag when deciding whether to try another
+	## font. A glyph id of 0 alone cannot tell you whether the font mapped
+	## the character.
 	##
-	## ```
+	## ```roc
 	## needs_fallback = run.flags.any(Font.is_missing)
 	## ```
 	is_missing : U8 -> Bool
 	is_missing = |flags| flags.bitwise_and(2) != 0
 
-	## The part of the text each glyph of a run draws, as UTF-8 byte ranges
-	## `start ..< end`, one per glyph in the run's order (so in
-	## right-to-left text, too, entry `i` is glyph `i`'s). `length` is the
-	## text's length in bytes (`text.count_utf8_bytes()`) for text shaped
-	## from a string. For absolute scalar offsets, use the run's absolute
-	## exclusive end, in the same coordinates as the supplied starts.
+	## Find the input range `start ..< end` for each glyph in visual
+	## order. For strings, pass `text.count_utf8_bytes()` as `length`.
+	## For scalars with absolute offsets, pass the run's absolute exclusive
+	## end in the same units, even for right-to-left text.
 	##
-	## ```
-	## bytes = text.to_utf8()
-	## drawn = Font.cluster_ranges(run, bytes.len()).map(|r| Str.from_utf8(bytes.sublist({ start: r.start, len: r.end - r.start })) ?? "")
+	## ```roc
+	## run = Font.serif.shape("fi", Font.ShapeOptions.{})
+	## ranges = Font.cluster_ranges(run, 2) # [{ start: 0, end: 2 }]
 	## ```
 	##
-	## A range runs from the glyph's cluster to the next larger cluster in
-	## the run, or to `length` when there is none, so glyphs of one cluster
-	## share a range and a ligature's covers every character it draws. A
-	## cluster at or past `length` gets an empty range there.
+	## Glyphs in one cluster share a range. It starts at the cluster offset
+	## and ends at the next larger offset or `length`, whichever comes first.
+	## A cluster `c` at or past `length` gets the empty range `c ..< c`.
 	cluster_ranges : Run, U64 -> List({ start : U64, end : U64 })
 	cluster_ranges = |run, length| Shaper.cluster_ranges(run.clusters, length)
 

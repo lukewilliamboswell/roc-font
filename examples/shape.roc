@@ -3,53 +3,39 @@ app [main!] {
 	font: "../package/main.roc",
 }
 
+import cli.OsStr
 import cli.Stdout
 import font.Font
 
-# Turn text into the glyphs that draw it, and where each one goes.
-#
-#     roc examples/shape.roc
-#
-# This is what a renderer needs: a glyph id to draw, how far to move the pen
-# after it (its advance), and a nudge from the pen position (its offset).
-# The cluster says which part of your text each glyph draws, so you can map
-# a click back to a character or put a cursor between glyphs.
+# Merriweather joins each "fi" into a single glyph. Show the source text
+# for each glyph alongside its horizontal advance in font units.
+main! : List(OsStr) => Try({}, _)
 main! = |_args| {
-	# Merriweather (`Font.serif`) joins "fi" into one glyph, a ligature, so
-	# the run has fewer glyphs than the text has characters.
 	font = Font.serif
 	text = "Office fit"
+	run = font.shape(text, Font.ShapeOptions.{})
+	bytes = text.to_utf8()
+	ranges = Font.cluster_ranges(run, bytes.len())
 
-	# Empty options are the browser defaults: Latin script, left to right,
-	# with the font's standard ligatures, contextual forms and kerning.
-	run = Font.shape(font, text, Font.ShapeOptions.{})
-
-	Stdout.line!("Shaping \"${text}\" gives ${run.glyphs.len().to_str()} glyphs for ${text.count_utf8_bytes().to_str()} bytes of text:")?
+	Stdout.line!("Shaping \"${text}\" gives ${run.glyphs.len().to_str()} glyphs for ${bytes.len().to_str()} bytes of text:")?
 	Stdout.line!("")?
 	Stdout.line!("glyph  name       cluster  text  advance")?
 
-	# The lists in a run are index-aligned: entry `i` of each describes the
-	# same glyph. Glyphs are in visual order, left to right.
-	bytes = text.to_utf8()
-	# A cluster is a UTF-8 byte offset into the text. The text a glyph
-	# draws runs from its cluster to the next larger cluster (or the end of
-	# the text); `Font.cluster_ranges` gives that range for every glyph.
-	ranges = Font.cluster_ranges(run, bytes.len())
+	# Each list describes the same glyph at index i. Glyphs in one cluster
+	# share its UTF-8 byte range, even when several characters form a ligature.
 	for i in 0..<run.glyphs.len() {
-		glyph = run.glyphs.get(i) ?? 0
-		cluster = run.clusters.get(i) ?? 0
-		advance = (run.advances.get(i) ?? { x: 0, y: 0 }).x
-		range = ranges.get(i) ?? { start: 0, end: 0 }
-		drawn = Str.from_utf8(bytes.sublist({ start: range.start, len: range.end - range.start })) ?? "?"
-
-		# Glyph names are optional in fonts; ids are what you draw with.
-		name = Font.glyph_name(font, glyph) ?? ""
-		Stdout.line!("${pad(glyph.to_str(), 7)}${pad(name, 11)}${pad(cluster.to_str(), 9)}${pad("\"${drawn}\"", 6)}${advance.to_str()}")?
+		glyph = run.glyphs.get(i)?
+		advance = run.advances.get(i)?
+		{ start, end } = ranges.get(i)?
+		drawn = Str.from_utf8(bytes.sublist({ start, len: end - start }))?
+		name = font.glyph_name(glyph) ?? ""
+		label = "${pad(glyph.to_str(), 7)}${pad(name, 11)}${pad(start.to_str(), 9)}"
+		Stdout.line!("${label}${pad("\"${drawn}\"", 6)}${advance.x.to_str()}")?
 	}
 
-	total = run.advances.fold(0, |sum, a| sum + a.x)
+	total = run.advances.fold(0, |sum, advance| sum + advance.x)
 	Stdout.line!("")?
-	Stdout.line!("Total advance: ${total.to_str()} font units (${Font.units_per_em(font).to_str()} to the em).")?
+	Stdout.line!("Total advance: ${total.to_str()} font units (${font.units_per_em().to_str()} to the em).")?
 	Ok({})
 }
 
@@ -60,6 +46,6 @@ pad = |str, width| {
 	if used >= width {
 		"${str} "
 	} else {
-		Str.concat(str, Str.repeat(" ", width - used))
+		"${str}${" ".repeat(width - used)}"
 	}
 }

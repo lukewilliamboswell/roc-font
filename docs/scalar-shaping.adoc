@@ -1,3 +1,4 @@
+[#shape-a-run-with-paragraph-offsets]
 = Shape a run with paragraph offsets
 
 Use `Font.shape_scalars_checked` after choosing the font, script, language,
@@ -20,17 +21,14 @@ still address the original paragraph.
 
 [source,roc]
 ----
-plan = Font.plan(font, Font.ShapeOptions.{ script: "Hebr", direction: RightToLeft })
-input = [{ scalar: 0x05D0, offset: 4 }, { scalar: 0x05D1, offset: 6 }, { scalar: 0x05D2, offset: 8 }]
-result = Font.shape_scalars_checked(font, plan, input)
-match result {
-    Ok(run) => {
-        ranges = Font.cluster_ranges(run, 10)
-        # Each range addresses the paragraph in the same order as run.glyphs.
-        Ok({ run, ranges })
-    }
-    Err(problem) => Err(problem)
-}
+plan = font.plan(Font.ShapeOptions.{ script: "Hebr" })
+input = [
+	{ scalar: 0x05D0, offset: 4 },
+	{ scalar: 0x05D1, offset: 6 },
+	{ scalar: 0x05D2, offset: 8 },
+]
+run = font.shape_scalars_checked(plan, input)?
+ranges = Font.cluster_ranges(run, 10)
 ----
 
 Pass the absolute exclusive end of the run to `Font.cluster_ranges`,
@@ -52,14 +50,15 @@ substitution. Call `Font.shape_scalars_traced` when you need an aligned
 substitution origin for each glyph. Its complete and partial results
 both carry origins.
 
+[#unicode-data-versions]
 == Unicode data versions
 
 roc-font's shaping properties use UCD 18.0.0, the data embedded by
-HarfBuzz 14.6.0. These include combining classes, canonical normalization,
+HarfBuzz 14.6.0. These include combining classes, canonical normalisation,
 mirroring and mark and ignorable properties. A caller using
 roc-lang/unicode 4.3.3 for paragraph analysis uses Unicode 17.0.0 data
 there. Pin both versions for reproducible output and account for the
-difference when admitting characters or sequences whose behavior changed.
+difference when admitting characters or sequences whose behaviour changed.
 The shaping functions consume the caller's chosen run settings and
 source offsets.
 

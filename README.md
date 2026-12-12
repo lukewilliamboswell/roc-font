@@ -1,18 +1,56 @@
 # roc-font
 
-Read font files and turn text into positioned glyphs, in pure Roc.
+Measure text and turn it into positioned glyphs in pure Roc. Use a built-in
+font or supply the bytes of a TrueType or OpenType file. Your program
+chooses fonts, wraps lines and draws the glyphs.
 
-Give roc-font the bytes of a TrueType or OpenType font, or use one of its
-three built-in font families, and it tells you how wide text is and which glyphs to
-draw where: font facts (units per em, ascent and descent, the glyph for
-each character, advances and glyph boxes) and shaped runs (glyph ids,
-advances, offsets, and clusters pointing back into your text), all in font
-units. It needs no host, no system fonts and no file access, so it works
-the same in an application, a package, a test or a browser.
+## Measure text
 
-It is for programs that lay out text themselves: diagram and chart
-renderers, PDF writers, layout engines and games. Drawing glyphs, wrapping
-lines and choosing fallback fonts stay with your program.
+Use the latest Roc nightly. Copy the program below into
+`measure.roc`, replace `{package-url}` with the bundle URL from the
+[release notes](https://github.com/lukewilliamboswell/roc-font/releases)
+and run `roc measure.roc`. It measures text in Inter Regular at 16 px.
+
+```roc
+app [main!] {
+	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	font: "{package-url}",
+}
+
+import cli.OsStr
+import cli.Stdout
+import font.Font
+
+# Scale the total advance once, after shaping has accounted for kerning.
+main! : List(OsStr) => Try({}, _)
+main! = |_args| {
+	text = "Hello, world!"
+	size = 16.I32
+	units = Font.sans.width(text)
+	units_per_em = Font.sans.units_per_em()
+	pixels = units.to_dec() * size.to_dec() / units_per_em.to_dec()
+
+	Stdout.line!("\"${text}\" is ${units.to_str()} font units wide (${units_per_em.to_str()} to the em),")?
+	Stdout.line!("which is ${pixels.to_str()} px at ${size.to_str()} px.")?
+	Ok({})
+}
+```
+
+```text
+"Hello, world!" is 12111 font units wide (2048 to the em),
+which is 94.6171875 px at 16 px.
+```
+
+Use `Font.shape` when you need each glyph's id, advance and offset.
+A glyph's cluster points back into your text by UTF-8 byte offset. In
+[the shaping example](examples/shape.roc), each “fi” in “Office fit”
+becomes one glyph covering two bytes.
+
+To [read your own font](examples/font-file.roc), load its bytes once with
+your platform and call `Font.from_bytes(bytes, Font.ReadOptions.{})`.
+On success, reuse the font for as many strings as you need. Check
+`font.dropped()` for optional data the reader skipped. On failure, use
+`Font.describe_problem` to explain each problem.
 
 ## Status
 
@@ -22,123 +60,39 @@ The default shaping pipeline covers Latin, Greek and Cyrillic. Hebrew,
 [Modern Devanagari Hindi](docs/indic-dev2.adoc) uses OpenType dev2
 features for syllable reordering and conjuncts.
 Horizontal positioning supports pair adjustment, cursive attachment and
-mark attachment to bases, ligatures and other marks. Variable fonts can
-be measured at any weight, width or optical size. The API may still
+mark attachment to bases, ligatures and other marks. Use `Font.at` to select a weight,
+width or optical size along the axes of a variable font. The API may still
 change before 1.0.
 
-The package also includes OpenType MATH font facts: layout constants,
-glyph corrections, corner kerning and stretch recipes. Downstream Roc
-packages can use these to lay out mathematical expressions.
+For mathematical typesetting, roc-font reads layout constants, glyph
+corrections, corner kerning and stretch recipes from the font's OpenType
+MATH table. See [the math example](examples/math.roc).
 
-## Example
+Each release includes the manual and API reference and names the Roc
+nightly used for testing. The [manual](docs/index.adoc) describes the
+[examples](examples/) and how we check results against HarfBuzz, OTS and
+Chrome.
 
-How wide is "Hello, world!" at 16 px? This is
-[`examples/measure.roc`](examples/measure.roc), which CI runs and checks:
+## Built-in fonts
 
-```roc
-app [main!] {
-	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	font: "{package-url}",
-}
+| Family | Regular | Bold | Italic | Bold Italic |
+| --- | --- | --- | --- | --- |
+| Inter 4.1 | `Font.sans` | `Font.sans_bold` | `Font.sans_italic` | `Font.sans_bold_italic` |
+| Merriweather 4.009 | `Font.serif` | `Font.serif_bold` | `Font.serif_italic` | `Font.serif_bold_italic` |
+| Fira Code 6.2 | `Font.mono` | `Font.mono_bold` | Unavailable | Unavailable |
 
-import cli.Stdout
-import font.Font
-
-# How wide is a string, in pixels, at a given font size?
-#
-#     roc examples/measure.roc
-#
-# `Font.sans` is a font built into roc-font (Inter), so no font file is
-# needed. `Font.width` shapes the text as a browser would, with the font's
-# default ligatures and kerning, and adds up the glyphs' advances.
-main! = |_args| {
-	text = "Hello, world!"
-	size = 16.I32 # the font size in pixels: the height of one em
-
-	# roc-font measures in font units, integers on the font's own grid of
-	# `units_per_em` units to the em.
-	units = Font.width(Font.sans, text)
-	units_per_em = Font.units_per_em(Font.sans)
-
-	# Scale to pixels. Rounding, if you want it, is yours to choose.
-	pixels = (units * size).to_dec() / units_per_em.to_dec()
-
-	Stdout.line!("\"${text}\" is ${units.to_str()} font units wide (${units_per_em.to_str()} to the em),")?
-	Stdout.line!("which is ${pixels.to_str()} px at ${size.to_str()} px.")?
-	Ok({})
-}
-```
-
-It prints:
-
-```text
-"Hello, world!" is 12111 font units wide (2048 to the em),
-which is 94.6171875 px at 16 px.
-```
-
-[`examples/`](examples/) has more: shaping text into glyphs and clusters,
-reading your own font file and reporting what is wrong with it, measuring
-a variable font at several weights, turning features such as ligatures on
-and off, and right-to-left text.
-
-## Setup
-
-Add the package to your application's header. `{package-url}` stands for
-the bundle URL of the release you choose; each release's notes on the
-[releases page](https://github.com/lukewilliamboswell/roc-font/releases)
-give it in full.
-
-```roc
-app [main!] {
-	font: "{package-url}",
-	# ... your platform
-}
-
-import font.Font
-```
-
-Use the latest Roc nightly. Each release's notes name the nightly it was
-tested with, and the latest final release is checked against every new
-nightly. To use a font of your own, load
-its bytes however your platform allows and read them once with
-`Font.from_bytes`; reading is the only step that can fail, and it reports
-every problem it finds. Every query and every shaping call on a font that
-was read succeeds.
-
-The API reference (generated with `roc docs`) and the manual, which covers
-the design, conformance testing and the built-in fonts, are attached to
-each release.
-
-## What is included
-
-The package carries three families as ten unchanged static fonts, ready to use as `Font.sans`,
-`Font.serif` and `Font.mono` with no font file:
-
-- **Inter** 4.1, a sans for interfaces and diagrams;
-- **Merriweather** 4.009, a serif for running text;
-- **Fira Code** 6.2, a monospaced font with programming ligatures.
-
-Regular and Bold are available for each family; Inter and Merriweather also
-provide genuine Italic and Bold Italic (`Font.sans_italic`,
-`Font.serif_bold_italic`, and corresponding `_bytes` constants). Mono italic
-is unavailable. Select named styles; `Font.at` applies to caller-supplied
-variable fonts, not the static defaults.
-
-Each is unmodified and under the SIL Open Font License 1.1. Their exact
-bytes (`Font.sans_bytes`, ...) and licences (`Font.sans_licence`, ...) are
-available too, for embedding the font you measured with, say, a PDF; keep
-the licence with the font when you pass it on. A program that never names a
-built-in font carries none of it. See
-[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for their copyright
-notices and provenance.
+Each style is a separate static font. [Choose the style by name](examples/weights.roc)
+and append `_bytes` for the exact file you measured, such as
+`Font.sans_bold_bytes`. The compiler leaves unused faces out of your binary.
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says what to install and how to run the
-checks. The manual in [`docs/`](docs/index.adoc) explains the design and
-how roc-font is tested against HarfBuzz, OTS and Chrome.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and checks.
 
 ## Licence
 
-roc-font is under the Universal Permissive License 1.0 ([LICENSE](LICENSE)).
-The built-in fonts are under the SIL Open Font License 1.1, as above.
+roc-font uses the [Universal Permissive License 1.0](LICENSE). The built-in
+fonts use the SIL Open Font License 1.1. Keep the family's licence
+(`Font.sans_licence`, `Font.serif_licence` or `Font.mono_licence`) with any
+font files you redistribute. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)
+for copyright notices and provenance.

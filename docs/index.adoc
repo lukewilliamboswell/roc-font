@@ -7,13 +7,10 @@
 :sectanchors:
 
 [.lead]
-roc-font reads font files and turns text into positioned glyphs, in pure
-Roc. Give it the bytes of a TrueType or OpenType font and it returns font
-facts in font units (metrics, the glyph for each character, advances,
-extents) and the glyphs a run of text becomes after the font's default
-ligatures and kerning. It needs no host, no system fonts and no file
-access, so it behaves the same in an application, a package, a test or a
-browser.
+Use roc-font to measure text or find the glyphs to draw and their
+positions. Choose a built-in font or supply the bytes of a TrueType or
+OpenType file. The package runs in pure Roc without access to system
+fonts or files.
 
 ifdef::backend-html5[]
 link:roc-font.pdf[Download this manual as a PDF] ·
@@ -33,67 +30,20 @@ Upgrading:: See <<release-notes>>.
 [#use-roc-font]
 == Use roc-font
 
-roc-font is for programs that need to know how much room text takes, or
-which glyphs to draw for it, without asking an operating system: layout
-engines, PDF writers, diagram renderers and games.
-
-You provide:
-
-* the bytes of a font file, which you load however your platform allows;
-* the text to measure or shape.
-
-roc-font returns:
-
-* font-wide facts such as units per em, ascent and descent;
-* the glyph for each Unicode code point, and each glyph's advance and
-  outline extent;
-* the glyphs of a run after the font's default substitutions, with
-  clusters pointing back into your text, and the kerning between them.
-
-Every result is in font units. Divide by the font's units per em and
-multiply by the font size to get the size you draw at; rounding to a pixel
-grid is yours to choose, because every renderer rounds differently.
-
-Reading is the only step that can fail. Font bytes are treated as
-untrusted: a file that cannot be used is reported with every problem
-found, and every query on a font that was read successfully has a defined
-result, including empty text and missing glyphs.
-
-roc-font does not rasterise, hint, wrap lines, choose fallback fonts or find
-fonts on the system. Those belong to the program that uses it. Unicode text
-segmentation (graphemes, line breaks, bidirectional text, script runs) is
-left to a Unicode package.
-
 [#getting-started]
-=== Getting started
+=== Measure a string
 
-Add roc-font to your application's header, with the bundle URL that the
-release notes of your chosen release give in place of `package-url` below,
-and use the latest Roc nightly (the notes name the nightly each release was
-tested with, and the latest final release is checked against every new
-nightly):
-
-[source,roc]
-----
-app [main!] {
-	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	font: "{package-url}",
-}
-
-import font.Font
-----
-
-The quickest start is a built-in font. This program, `examples/measure.roc`
-in the repository, measures a string with `Font.sans` (Inter) and scales the
-result to pixels. In the repository the examples name the package by its
-path, `../package/main.roc`; your application names the release URL.
+Use the latest Roc nightly. The program below measures “Hello, world!”
+in Inter Regular. To run it in your own project, replace
+`../package/main.roc` with the bundle URL from the
+https://github.com/lukewilliamboswell/roc-font/releases[release notes].
+The repository checks this example against the package bundle with
+`blueprint run examples`.
 
 [source,roc]
 ----
 include::../examples/measure.roc[]
 ----
-
-It prints:
 
 [source,text]
 ----
@@ -101,33 +51,43 @@ It prints:
 which is 94.6171875 px at 16 px.
 ----
 
-Three habits cover most uses:
+[#read-and-shape]
+=== Read a font and shape a run
 
-* *Read once, use many times.* `Font.from_bytes` checks a font file and is
-  the only call that can fail; keep the `Font` it returns and measure and
-  shape with it as often as you like. `Font.sans`, `Font.serif` and
-  `Font.mono` are already read.
-* *Work in font units.* Divide by `Font.units_per_em` and multiply by the
-  font size when you draw. Round where your renderer needs it.
-* *Move a variable font with `Font.at`.* It is cheap, and every query on the
-  result measures at that weight, width or optical size.
+`Font.sans`, `Font.serif` and `Font.mono` are ready to use. For another
+font, load the bytes with your platform and call
+`Font.from_bytes(bytes, Font.ReadOptions.{})` once. A failed read lists
+the problems the reader found. A successful read can still report
+dropped optional data through `font.dropped()`. Use `strict: True` to
+reject a file on any reported problem.
 
-The other examples each show one task, and each runs as it is:
+Use `font.width(text)` to measure the horizontal advance with the default
+Latin, left-to-right settings. Distances are in font units. Convert them
+to pixels or points by multiplying by the font size and dividing by
+`font.units_per_em()`. Keep the fractional part until you draw.
+
+For mixed text, use a Unicode library to split the paragraph into runs
+by script and direction. Choose a font for each run and pass the text
+in logical order to `font.shape(text, options)`. The result lists glyphs
+in visual order, left to right on the page. Draw each glyph at the pen
+position plus its offset, then move the pen by its advance. A cluster
+links the glyph to its text by UTF-8 byte offset. For offsets into a
+whole paragraph, see <<shape-a-run-with-paragraph-offsets>>.
+
+[#examples]
+=== Examples
 
 [cols="1,3",options="header"]
 |===
 |Example |What it shows
 
 |`math.roc`
-|Read a caller-supplied mathematical font and inspect its layout constants,
-larger symbol variants and stretchable glyph recipes. `Font.math_constants`,
-`Font.math_kern`, `Font.math_variants` and `Font.math_assembly` return font
-facts in font units; the consumer lays out the expression.
+|Pass the path of a mathematical font to inspect fraction metrics,
+larger parentheses and the parts for building a taller parenthesis.
 
 |`shape.roc`
-|Shape text with `Font.shape` and print each glyph's id, name, cluster (the
-text it draws, as a UTF-8 byte offset) and advance; a ligature draws two
-characters with one glyph.
+|Find the text each glyph draws with `Font.cluster_ranges`. In “Office fit”
+each “fi” ligature covers two bytes.
 
 |`font-file.roc`
 |Read a font file from disk with `Font.from_bytes`, describe each
@@ -135,8 +95,8 @@ characters with one glyph.
 and strict reading.
 
 |`weights.roc`
-|Measure the same text at Light, Regular, a numeric weight and Bold with
-`Font.at`, and list a font's axes.
+|Compare the advances and file sizes of four static Inter faces, then
+check for missing glyphs in Merriweather.
 
 |`features.roc`
 |Turn ligatures off (`liga`, or `calt` for Fira Code's programming
@@ -144,13 +104,11 @@ ligatures), use tabular figures (`tnum`), apply small capitals to part of
 the text with a byte range, and pick stylistic alternates (`salt`).
 
 |`right-to-left.roc`
-|Shape Hebrew right to left: glyphs come in visual order with clusters
-counting down, brackets mirror, and a flag marks each character the font
-cannot draw, where a program would switch to a fallback font.
+|Shape Hebrew and inspect mirrored brackets, decreasing cluster offsets
+and missing-glyph flags. Pass a Hebrew font to compare its output with Inter.
 |===
 
-Run one from a checkout with `roc examples/shape.roc`. Each release also
-attaches `roc-font-examples-<version>.zip`, the same examples naming that
+Each release includes `roc-font-examples-<version>.zip`, the same examples naming that
 release's bundle, with the output they were tested to print.
 
 include::scalar-shaping.adoc[leveloffset=+1]
@@ -171,7 +129,7 @@ explain the design and each kind of test:
 * <<benchmarking>> covers the timing comparison and the allocation ratchet.
 * <<the-default-fonts>> records which fonts roc-font ships, their licences
   and provenance.
-* <<variable-fonts-in-roc-font>> scopes variable-font support.
+* <<variable-fonts-in-roc-font>> explains how to select and measure a variable font.
 
 include::architecture.adoc[leveloffset=+1]
 

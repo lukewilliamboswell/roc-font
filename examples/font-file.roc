@@ -9,24 +9,14 @@ import cli.Stderr
 import cli.Stdout
 import font.Font
 
-# Read your own font file, and report what is wrong with it if it cannot be
-# used.
-#
-#     roc examples/font-file.roc -- path/to/font.ttf
-#     roc examples/font-file.roc
-#
-# roc-font never opens files itself: your program loads the bytes however
-# its platform allows (here with basic-cli's `Path.read_bytes!`) and hands
-# them to `Font.from_bytes`. Font files are treated as untrusted. Reading is
-# the only step that can fail, and when it does it reports every problem it
-# found, not just the first; `Font.describe_problem` puts each into words
-# (match on `Font.Problem` to act on the kind). Without a path, this checks
-# the file that `Font.sans` was read from, so it runs as it is.
+# Pass a font path or check the file behind Font.sans. The platform
+# loads the bytes and roc-font checks the file and reports problems.
+main! : List(OsStr) => Try({}, _)
 main! = |args| {
 	(name, bytes) = match args.first() {
 		Ok(arg) => {
-			path = OsStr.display(arg)
-			match Path.read_bytes!(Path.utf8(path)) {
+			path = arg.display()
+			match Path.utf8(path).read_bytes!() {
 				Ok(read) => (path, read)
 				Err(_) => {
 					Stderr.line!("Could not read ${path}")?
@@ -45,51 +35,49 @@ main! = |args| {
 		_ => {}
 	}
 
-	# By default reading is lenient, as browsers are: a font reads exactly
-	# when a browser would draw it. A browser quietly ignores a few broken
-	# optional parts (an old-style `kern` table, faulty variation data); so
-	# does roc-font, and `Font.dropped` says what was left out.
-	match Font.from_bytes(bytes, Font.ReadOptions.{}) {
+	# Lenient reading reports optional tables it dropped on the font.
+	# On failure, report every problem the reader found.
+	font = match Font.from_bytes(bytes, Font.ReadOptions.{}) {
+		Ok(read) => read
 		Err(problems) => {
 			Stdout.line!("This font cannot be used:")?
-			for problem in problems {
-				Stdout.line!("  - ${Font.describe_problem(problem)}")?
-			}
-			Err(Exit(1))
-		}
-		Ok(font) => {
-			family = Font.family_name(font) ?? "(no name)"
-			Stdout.line!("Family: ${family}")?
-			Stdout.line!("Glyphs: ${Font.glyph_count(font).to_str()}, ${Font.units_per_em(font).to_str()} units to the em")?
-			Stdout.line!("Characters mapped: ${Font.code_points(font).len().to_str()}")?
-			axes = Font.axes(font).map(|axis| axis.tag)
-			if !axes.is_empty() {
-				Stdout.line!("Variable along: ${Str.join_with(axes, ", ")}")?
-			}
-
-			left_out = Font.dropped(font)
-			if left_out.is_empty() {
-				Stdout.line!("Nothing was left out.")?
-			} else {
-				Stdout.line!("Left out, as a browser would:")?
-				for problem in left_out {
-					Stdout.line!("  - ${Font.describe_problem(problem)}")?
-				}
-			}
-
-			# Strict reading rejects a font for any problem at all. Use it
-			# where you will pass the file on, such as embedding it in a PDF,
-			# and want it to work everywhere, not just in browsers.
-			match Font.from_bytes(bytes, Font.ReadOptions.{ strict: True }) {
-				Ok(_) => Stdout.line!("Strict reading accepts it too.")?
-				Err(problems) => {
-					Stdout.line!("Strict reading rejects it:")?
-					for problem in problems {
-						Stdout.line!("  - ${Font.describe_problem(problem)}")?
-					}
-				}
-			}
-			Ok({})
+			print_problems!(problems)?
+			return Err(Exit(1))
 		}
 	}
+
+	family = font.family_name() ?? "(no name)"
+	Stdout.line!("Family: ${family}")?
+	Stdout.line!("Glyphs: ${font.glyph_count().to_str()}, ${font.units_per_em().to_str()} units to the em")?
+	Stdout.line!("Characters mapped: ${font.code_points().len().to_str()}")?
+	axes = font.axes().map(|axis| axis.tag)
+	if !axes.is_empty() {
+		Stdout.line!("Variable along: ${Str.join_with(axes, ", ")}")?
+	}
+
+	match font.dropped() {
+		[] => Stdout.line!("Nothing was left out.")?
+		problems => {
+			Stdout.line!("Left out, as a browser would:")?
+			print_problems!(problems)?
+		}
+	}
+
+	# Compare the same file in strict mode, which rejects any reported problem.
+	match Font.from_bytes(bytes, Font.ReadOptions.{ strict: True }) {
+		Ok(_) => Stdout.line!("Strict reading accepts it too.")?
+		Err(problems) => {
+			Stdout.line!("Strict reading rejects it:")?
+			print_problems!(problems)?
+		}
+	}
+	Ok({})
+}
+
+print_problems! : List(Font.Problem) => Try({}, _)
+print_problems! = |problems| {
+	for problem in problems {
+		Stdout.line!("  - ${Font.describe_problem(problem)}")?
+	}
+	Ok({})
 }

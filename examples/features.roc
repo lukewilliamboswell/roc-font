@@ -3,75 +3,63 @@ app [main!] {
 	font: "../package/main.roc",
 }
 
+import cli.OsStr
 import cli.Stdout
 import font.Font
 
-# Turn a font's typographic features on and off, over all or part of the text.
-#
-#     roc examples/features.roc
-#
-# Fonts carry optional behaviours, named by four-letter tags: `liga` for
-# ligatures, `tnum` for figures of equal width, `smcp` for small capitals,
-# `salt` for stylistic alternates, and many more. Shaping with no features
-# uses the browser defaults; a `Font.Feature` changes one of them.
+# Compare the glyphs a font chooses with and without a feature.
+main! : List(OsStr) => Try({}, _)
 main! = |_args| {
-	# Ligatures off. Merriweather draws "fi" as one glyph by default; with
-	# `liga` set to 0 each letter gets its own glyph, as you might want in
-	# letter-spaced headings.
+	# Merriweather normally draws "fi" as one glyph.
+	plain = Font.Feature.{ tag: "liga", value: 0 }
+	words = "office fit"
 	Stdout.line!("Ligatures in Font.serif")?
-	Stdout.line!("  default: ${glyph_names(Font.serif, "office fit", [])}")?
-	Stdout.line!("  liga 0:  ${glyph_names(Font.serif, "office fit", [Font.Feature.{ tag: "liga", value: 0 }])}")?
+	Stdout.line!("  default: ${glyph_names(Font.serif, { text: words, features: [] })}")?
+	Stdout.line!("  liga 0:  ${glyph_names(Font.serif, { text: words, features: [plain] })}")?
 
-	# Which feature to turn off depends on the font. Fira Code builds its
-	# programming ligatures with contextual alternates (`calt`), so turning
-	# off `liga` changes nothing and turning off `calt` shows the plain
-	# characters.
+	# Fira Code builds its programming ligatures with contextual alternates
+	# (calt), so switching off standard ligatures (liga) has no effect.
 	code = "a -> b != c"
+	no_context = Font.Feature.{ tag: "calt", value: 0 }
 	Stdout.line!("")?
 	Stdout.line!("Programming ligatures in Font.mono")?
-	Stdout.line!("  default: ${glyph_names(Font.mono, code, [])}")?
-	Stdout.line!("  liga 0:  ${glyph_names(Font.mono, code, [Font.Feature.{ tag: "liga", value: 0 }])}")?
-	Stdout.line!("  calt 0:  ${glyph_names(Font.mono, code, [Font.Feature.{ tag: "calt", value: 0 }])}")?
+	Stdout.line!("  default: ${glyph_names(Font.mono, { text: code, features: [] })}")?
+	Stdout.line!("  liga 0:  ${glyph_names(Font.mono, { text: code, features: [plain] })}")?
+	Stdout.line!("  calt 0:  ${glyph_names(Font.mono, { text: code, features: [no_context] })}")?
 
-	# Tabular figures. Inter's digits normally have their own widths, so a
-	# column of numbers would not line up; `tnum` makes every digit as wide
-	# as every other. A plan holds the options, worked out once, for
-	# measuring (`Font.width_planned`) or shaping many strings.
+	# Reuse a plan for both strings. Tabular figures give every digit the
+	# same width so columns of numbers line up.
 	Stdout.line!("")?
 	Stdout.line!("Figures in Font.sans, in font units")?
 	for features in [[], [Font.Feature.{ tag: "tnum" }]] {
 		label = if (features.is_empty()) "default:" else "tnum:    "
-		plan = Font.plan(Font.sans, Font.ShapeOptions.{ features })
-		ones = Font.width_planned(Font.sans, plan, "1111")
-		zeros = Font.width_planned(Font.sans, plan, "0000")
+		plan = Font.sans.plan(Font.ShapeOptions.{ features })
+		ones = Font.sans.width_planned(plan, "1111")
+		zeros = Font.sans.width_planned(plan, "0000")
 		Stdout.line!("  ${label} \"1111\" is ${ones.to_str()} wide, \"0000\" is ${zeros.to_str()} wide")?
 	}
 
-	# Part of the text. `start` and `end` are UTF-8 byte offsets into the
-	# text, the same offsets shaping reports as clusters: here they pick out
-	# "readme" (bytes 8 to 14) for small capitals.
+	# The UTF-8 byte range 8 ..< 14 selects only "readme".
 	note = "see the readme first"
+	caps = Font.Feature.{ tag: "smcp", start: 8, end: 14 }
 	Stdout.line!("")?
 	Stdout.line!("Small capitals on part of \"${note}\" in Font.serif")?
-	Stdout.line!("  ${glyph_names(Font.serif, note, [Font.Feature.{ tag: "smcp", start: 8, end: 14 }])}")?
+	Stdout.line!("  ${glyph_names(Font.serif, { text: note, features: [caps] })}")?
 
-	# Stylistic alternates. `salt` swaps in the font's alternate designs,
-	# here for "a" and "1". Where a font offers several alternates for one
-	# glyph, the value chooses among them: `value: 2` is the second.
+	# The default value 1 selects the first stylistic alternate.
+	alternate = Font.Feature.{ tag: "salt" }
 	Stdout.line!("")?
 	Stdout.line!("Stylistic alternates in Font.sans")?
-	Stdout.line!("  default: ${glyph_names(Font.sans, "a1", [])}")?
-	Stdout.line!("  salt:    ${glyph_names(Font.sans, "a1", [Font.Feature.{ tag: "salt" }])}")?
+	Stdout.line!("  default: ${glyph_names(Font.sans, { text: "a1", features: [] })}")?
+	Stdout.line!("  salt:    ${glyph_names(Font.sans, { text: "a1", features: [alternate] })}")?
 
-	# Which features a font offers: every tag it names, for any script.
 	Stdout.line!("")?
-	Stdout.line!("Font.serif offers: ${Str.join_with(Font.features(Font.serif), " ")}")?
+	Stdout.line!("Font.serif offers: ${Str.join_with(Font.serif.features(), " ")}")?
 	Ok({})
 }
 
-# Shape text with the given features and list the names of its glyphs.
-glyph_names : Font, Str, List(Font.Feature) -> Str
-glyph_names = |font, text, features| {
-	run = Font.shape(font, text, Font.ShapeOptions.{ features })
-	Str.join_with(run.glyphs.map(|glyph| Font.glyph_name(font, glyph) ?? "?"), " ")
+glyph_names : Font, { text : Str, features : List(Font.Feature) } -> Str
+glyph_names = |font, { text, features }| {
+	run = font.shape(text, Font.ShapeOptions.{ features })
+	Str.join_with(run.glyphs.map(|glyph| font.glyph_name(glyph) ?? "?"), " ")
 }
