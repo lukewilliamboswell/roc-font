@@ -40,7 +40,13 @@ Source : [RequestedTypographic, Header, FallbackTypographic, Windows]
 
 Position : [Default, WeightHalf, WidthHalf, BothHalf, Peak]
 
-World : { font : Font, position : Position }
+# The choices determine the prepared data. Compare the observed coordinates
+# too, so a stale location on a return path is a key collision.
+World := { font : Font, position : Position }.{
+	is_eq : World, World -> Bool
+	is_eq = |left, right| left.position == right.position
+		and Font.coordinates(left.font) == Font.coordinates(right.font)
+}
 
 axis_table : List(U8)
 axis_table = FontBuild.fvar([{ tag: "wght", min: 100, default: 400, max: 800 }, { tag: "wdth", min: 50, default: 100, max: 200 }])
@@ -114,9 +120,9 @@ agrees = |source, world| {
 
 machine : Source -> Model.Machine(World, Position)
 machine = |source| {
-	init: { font: fixture(source), position: Default },
+	init: World.{ font: fixture(source), position: Default },
 	enabled: |_| [Default, WeightHalf, WidthHalf, BothHalf, Peak],
-	step: |world, position| { font: Font.at(world.font, variation(position)), position },
+	step: |world, position| World.{ font: Font.at(world.font, variation(position)), position },
 	rules: [
 		Model.always("vertical metrics follow the selected base and sum the active regions before rounding", |world| agrees(source, world)),
 		Model.sometimes("both axes are halfway to their peaks", |world| world.position == BothHalf),

@@ -12,11 +12,11 @@ AvarPlateau := {}.{
 		font = fixture({})
 		machine : Model.Machine(World, Place)
 		machine = {
-			init: { font, place: Default },
+			init: World.{ font, place: Default },
 			enabled: |_| [Limit, Before, Start, Inside, End, After, Default],
 			step: |world, place| {
 				(design, _) = coordinates(place)
-				{ place, font: Font.at(world.font, Font.Variation.{ axes: [{ tag: "XPLT", value: design }] }) }
+				World.{ place, font: Font.at(world.font, Font.Variation.{ axes: [{ tag: "XPLT", value: design }] }) }
 			},
 			rules: [
 				Model.always("the signed mapped coordinate determines the glyph advance", agrees),
@@ -36,7 +36,13 @@ AvarPlateau := {}.{
 
 Place : [Limit, Before, Start, Inside, End, After, Default]
 
-World : { font : Font, place : Place }
+# The choices determine the prepared data. Compare the observed coordinates
+# too, so a stale location on a return path is a key collision.
+World := { font : Font, place : Place }.{
+	is_eq : World, World -> Bool
+	is_eq = |left, right| left.place == right.place
+		and Font.coordinates(left.font) == Font.coordinates(right.font)
+}
 
 # Below the plateau, the slope is 3/2. One input step before its start
 # gives -4097.5, which rounds toward positive infinity on the final tie.

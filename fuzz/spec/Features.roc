@@ -29,7 +29,18 @@ Action : [Read(Bool), Add(Request)]
 
 Ready : { font : Font, required_first : Bool, requests : List(Request) }
 
-World : [Start, Rejected, Ready(Ready)]
+World := [Start, Rejected, Ready(Ready)].{
+	is_eq : World, World -> Bool
+	is_eq = |left, right| world_key(left) == world_key(right)
+}
+
+# The font is fixed by the read choice. Keep the whole request history
+# because callers pass it in order and overlapping requests differ.
+world_key = |world| match world {
+	Start => Starting
+	Rejected => Refused
+	Ready(ready) => Shaping(ready.required_first, ready.requests)
+}
 
 text : Str
 text = "A\u(10001)A"
@@ -174,13 +185,7 @@ report = |_| Model.explore(
 	machine,
 	{
 		depth: 4,
-		# The font is fixed by the read choice. Keep the whole request history
-		# because callers pass it in order and overlapping requests differ.
-		key: |world| match world {
-			Start => Starting
-			Rejected => Refused
-			Ready(ready) => Shaping(ready.required_first, ready.requests)
-		},
+		key: world_key,
 		verify: EveryStep,
 	},
 )

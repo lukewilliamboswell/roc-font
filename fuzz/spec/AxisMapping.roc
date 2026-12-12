@@ -20,7 +20,13 @@ AxisMapping := {}.{
 
 Position : [BrowserDefault, FontDefault, BothBent, WeightOnly, OpticalOnly, Knots, Limits]
 
-World : { font : Font, position : Position }
+# The choices determine the prepared data. Compare the observed coordinates
+# too, so a stale location on a return path is a key collision.
+World := { font : Font, position : Position }.{
+	is_eq : World, World -> Bool
+	is_eq = |left, right| left.position == right.position
+		and Font.coordinates(left.font) == Font.coordinates(right.font)
+}
 
 fixture : Font
 fixture = {
@@ -84,9 +90,9 @@ agrees = |world| {
 
 machine : Model.Machine(World, Position)
 machine = {
-	init: { font: fixture, position: BrowserDefault },
+	init: World.{ font: fixture, position: BrowserDefault },
 	enabled: |_| [BrowserDefault, FontDefault, BothBent, WeightOnly, OpticalOnly, Knots, Limits],
-	step: |world, position| { font: Font.at(world.font, settings(position)), position },
+	step: |world, position| World.{ font: Font.at(world.font, settings(position)), position },
 	rules: [
 		Model.always("each axis map supplies its own signed advance contribution", agrees),
 		Model.step_sometimes("omitting optical size restores the font's declared optical size", |{ before, event, after: _ }| before.position == BothBent and event == WeightOnly),

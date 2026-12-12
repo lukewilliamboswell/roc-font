@@ -22,7 +22,14 @@ Sample : [Mark, Shared, Nonmark, UncoveredMark, UncoveredLetter]
 
 Config : { encoding : CoverageForm, location : Location, cut : Bool, text : List(Sample) }
 
-State : [Unchosen, Shaping({ config : Config, face : Font })]
+State := [Unchosen, Shaping({ config : Config, face : Font })].{
+	is_eq : State, State -> Bool
+	is_eq = |left, right| match (left, right) {
+		(Unchosen, Unchosen) => True
+		(Shaping(a), Shaping(b)) => a.config == b.config and Font.coordinates(a.face) == Font.coordinates(b.face)
+		_ => False
+	}
+}
 
 Action : [Read(CoverageForm), Move(Location), Mask(Bool), Append(Sample)]
 

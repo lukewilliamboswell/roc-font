@@ -14,7 +14,13 @@ Order : [VariableLast, StaticLast]
 
 Place : [Home, HalfWeight, HalfWidth, BothHalf, Peak]
 
-World : { font : Font, place : Place, static_enabled : Bool }
+# The choices determine the prepared data. Compare the observed coordinates
+# too, so a stale location on a return path is a key collision.
+World := { font : Font, place : Place, static_enabled : Bool }.{
+	is_eq : World, World -> Bool
+	is_eq = |left, right| left.place == right.place and left.static_enabled == right.static_enabled
+		and Font.coordinates(left.font) == Font.coordinates(right.font)
+}
 
 Action : [Move(Place), Toggle]
 
@@ -23,7 +29,7 @@ check_order = |order| {
 	font = Font.from_bytes(fixture(order, False), Font.ReadOptions.{ strict: True }) ?? crash "variable mark fixture rejected"
 	machine : Model.Machine(World, Action)
 	machine = {
-		init: { font, place: Home, static_enabled: False },
+		init: World.{ font, place: Home, static_enabled: False },
 		enabled: |_| [Move(Home), Move(HalfWeight), Move(HalfWidth), Move(BothHalf), Move(Peak), Toggle],
 		step: |world, action| match action {
 			Move(place) => { ..world, place, font: Font.at(world.font, variation(place)) }

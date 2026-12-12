@@ -21,7 +21,13 @@ Setting : [Omit, Set(Location)]
 
 Move : { weight : Setting, width : Setting }
 
-World : { weight : Location, width : Location, font : Try(Font, List(Font.Problem)) }
+# The choices determine the prepared data. Compare the observed coordinates
+# too, so a stale location on a return path is a key collision.
+World := { weight : Location, width : Location, font : Try(Font, List(Font.Problem)) }.{
+	is_eq : World, World -> Bool
+	is_eq = |left, right| left.weight == right.weight and left.width == right.width
+		and left.font.map_ok(Font.coordinates) == right.font.map_ok(Font.coordinates)
+}
 
 settings : List(Setting)
 settings = [Omit, Set(Default), Set(Below), Set(Edge), Set(Above)]
@@ -108,7 +114,7 @@ agrees = |font, weight, width| {
 
 machine : Model.Machine(World, Move)
 machine = {
-	init: { weight: Default, width: Default, font: Font.from_bytes(fixture, Font.ReadOptions.{ strict: True }) },
+	init: World.{ weight: Default, width: Default, font: Font.from_bytes(fixture, Font.ReadOptions.{ strict: True }) },
 	enabled: |_| settings.join_map(|weight| settings.map(|width| { weight, width })),
 	step: |world, move| {
 		weight: location(move.weight),
