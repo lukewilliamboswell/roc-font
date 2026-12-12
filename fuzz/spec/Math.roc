@@ -1,39 +1,19 @@
 import build.FontBuild
 import font.Font
 import star.Solve
+import Proof
 
 # OpenType 1.9.1 §MATH, MathKern table.
 # https://learn.microsoft.com/en-us/typography/opentype/spec/math#mathkern-table
 Math := [].{
+	proof_target = Solve.prove_target(proof_config)
+
 	# TableMath.kern uses slot lo on a miss and mid + 1 on equality.
 	# A slot in 0..=heightCount must name a full four-byte MathValueRecord
 	# inside the prepared subtable. A 19-bit term
 	# can hold the largest end offset, 8 * 65535 + 6.
 	rows_fit : {} -> Bool
-	rows_fit = |{}| {
-		verdict = Solve.prove_within(
-			{ count: Solve.u16, slot: Solve.u16 }.Solve,
-			|v| {
-				n = v.count.to_width(19)
-				slot = v.slot.to_width(19)
-				# The query's value offset and the reader's checked end,
-				# both relative to the start of the MathKern table.
-				record = 2 + 4 * (n + slot)
-				end = 2 + 4 * (2 * n + 1)
-				slot.lte(n).implies(
-					Solve.all([
-						(2 + 4 * n).lte(record),
-						(record + 4).lte(end),
-					]),
-				)
-			},
-			3000,
-		)
-		match verdict {
-			Ok(Proved) => True
-			other => crash "MathKern row proof: ${Str.inspect(other)}"
-		}
-	}
+	rows_fit = |{}| Proof.check(proof_config)
 
 	kern_value : U64 -> I64
 	kern_value = |index| (index % 251).to_i64_wrap() - 125
@@ -81,4 +61,24 @@ Math := [].{
 
 	check : {} -> Bool
 	check = |{}| Math.rows_fit({}) and Math.maximum_queries(FontBuild.parity_font([{ tag: "MATH", data: Math.maximum_table({}) }]))
+}
+
+proof_config = Solve.ProofTarget.{
+	name: "math-kern-rows",
+	vars: { count: Solve.u16, slot: Solve.u16 }.Solve,
+	claim: |v| {
+		n = v.count.to_width(19)
+		slot = v.slot.to_width(19)
+		# The query's value offset and the reader's checked end,
+		# both relative to the start of the MathKern table.
+		record = 2 + 4 * (n + slot)
+		end = 2 + 4 * (2 * n + 1)
+		slot.lte(n).implies(
+			Solve.all([
+				(2 + 4 * n).lte(record),
+				(record + 4).lte(end),
+			]),
+		)
+	},
+	budget: 3000,
 }

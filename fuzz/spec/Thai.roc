@@ -10,9 +10,11 @@ import "../../tests/fonts/thai/NotoSansThai-Regular.ttf" as thai_bytes : List(U8
 # glyph and no positioning or substitution can hide the order.
 # https://github.com/harfbuzz/harfbuzz/blob/14.6.0/src/hb-ot-shaper-thai.cc#L247
 Thai := {}.{
+	search_target = Model.explore_exact_target(search)
+
 	check : {} -> Bool
 	check = |_| {
-		report = Model.explore(machine(4), Model.Options.{ depth: 6, key: |state| state })
+		report = Model.explore(search.machine, { depth: search.depth, key: |state| state })
 		if (report.verdict, report.states, report.steps, report.depth, report.reached.len()) != (Holds(Exhausted), 3111, 3110, 5, 4) {
 			crash "${Model.explain(report)} ${Str.inspect(report.verdict)}"
 		}
@@ -220,4 +222,13 @@ growth! = |bytes| {
 		$previous = Some(used)
 	}
 	Fuzz.keep
+}
+
+search = Model.ExploreExactTarget.{
+	name: "thai-sara-am-exhaustive",
+	machine: machine(4),
+	depth: 6,
+	show_state: Str.inspect,
+	show_event: Str.inspect,
+	paired_target_name: "thai-sara-am",
 }

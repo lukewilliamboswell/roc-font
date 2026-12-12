@@ -39,6 +39,7 @@ import GsubHeaderDiagnostics
 import HeaderDiagnostics
 import IgnorableSubstitution
 import Indic
+import Inter
 import LanguageSelection
 import LegacyCmap
 import LegacyKern
@@ -84,7 +85,33 @@ import VariationReading
 import VariationSequences
 import WidthBounds
 
-target = Star.suite([Cmap.target, Context.target, Gpos.target, Gsub.target, Cursive.target, Arabic.target, Arabic.growth_target, Indic.target, Indic.growth_target, Thai.target, Thai.growth_target])
+target = Star.suite(
+	[
+		Cmap.target,
+		Context.target,
+		Gpos.target,
+		Gsub.target,
+		Cursive.target,
+		Arabic.target,
+		Arabic.growth_target,
+		Indic.target,
+		Indic.growth_target,
+		Inter.target,
+		Thai.target,
+		Thai.growth_target,
+		Context.search_target,
+		Gpos.search_target,
+		Gsub.search_target,
+		Arabic.search_target,
+		Thai.search_target,
+		Indic.search_target,
+		Metrics.proof_target,
+		Math.proof_target,
+		TrimmedCmap.proof_target,
+		CmapSpan.proof_target,
+		NameScalars.proof_target,
+	].concat(DeltaMap.proof_targets).concat(MathVariants.proof_targets),
+)
 
 expect AlternateRanges.check({})
 expect Arabic.check({})

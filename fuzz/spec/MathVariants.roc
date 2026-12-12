@@ -1,11 +1,14 @@
 import build.FontBuild
 import font.Font
 import star.Solve
+import Proof
 
 # OpenType 1.9.1, Device table and MathVariants.
 # https://learn.microsoft.com/en-us/typography/opentype/spec/chapter2#device-and-variationindex-tables
 # https://learn.microsoft.com/en-us/typography/opentype/spec/math#mathvariants-table
 MathVariants := [].{
+	proof_targets = [2.U64, 4, 8].map(|width| Solve.prove_target(proof_config(width)))
+
 	check : {} -> Bool
 	check = |{}| [(1, 8), (2, 4), (3, 2)].all(
 		|(format, per_word)| words_fit(per_word)
@@ -18,27 +21,7 @@ MathVariants := [].{
 # reader's formula selects the least number of packed 16-bit words that
 # covers every entry, including when the final word is completely full.
 words_fit : U64 -> Bool
-words_fit = |per_word| {
-	verdict = Solve.prove_within(
-		{ first: Solve.u16, last: Solve.u16 }.Solve,
-		|v| {
-			first = v.first.to_width(17)
-			last = v.last.to_width(17)
-			width = Solve.Uint.from_u64(per_word).to_width(17)
-			span = last - first
-			words = span // width + 1
-			count = span + 1
-			first.lte(last).implies(
-				Solve.all([(words * width).gte(count), ((words - 1) * width).lt(count)]),
-			)
-		},
-		3000,
-	)
-	match verdict {
-		Ok(Proved) => True
-		other => crash "MATH Device word-count proof for ${per_word.to_str()}: ${Str.inspect(other)}"
-	}
-}
+words_fit = |per_word| Proof.check(proof_config(per_word))
 
 variant : U64, U64 -> List(U8)
 variant = |glyph, advance| FontBuild.pack([U16(0), U16(1), U16(glyph), U16(advance)])
@@ -116,4 +99,23 @@ constructions = |format, count, words| {
 		and [(base, 12), (peak, 52), (half, 32), (reset, 12)].all(
 			|(font, expected)| assembly_is(font, Vertical, 6, expected) and assembly_is(font, Horizontal, 8, -9),
 		)
+}
+
+proof_config = |per_word| {
+	Solve.ProofTarget.{
+		name: "math-device-words-${per_word.to_str()}",
+		vars: { first: Solve.u16, last: Solve.u16 }.Solve,
+		claim: |v| {
+			first = v.first.to_width(17)
+			last = v.last.to_width(17)
+			width = Solve.Uint.from_u64(per_word).to_width(17)
+			span = last - first
+			words = span // width + 1
+			count = span + 1
+			first.lte(last).implies(
+				Solve.all([(words * width).gte(count), ((words - 1) * width).lt(count)]),
+			)
+		},
+		budget: 3000,
+	}
 }

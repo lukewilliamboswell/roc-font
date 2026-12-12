@@ -1,12 +1,15 @@
 import build.FontBuild
 import font.Font
 import star.Solve
+import Proof
 
 # OpenType cmap format 10. A uint32 start and count describe an array
 # of uint16 glyphs. Roc bounds the whole span to Unicode before it
 # reads the array. Only the selected map supplies nominal glyphs.
 # https://learn.microsoft.com/en-us/typography/opentype/spec/cmap#format-10-trimmed-array
 TrimmedCmap := {}.{
+	proof_target = Solve.prove_target(proof_config)
+
 	check : {} -> Bool
 	check = |_| {
 		span_bound({})
@@ -21,24 +24,7 @@ TrimmedCmap := {}.{
 # and includes only starts at or below the end of Unicode. Bytes are
 # checked separately: a 20-byte header, then two bytes per array entry.
 span_bound : {} -> Bool
-span_bound = |_| {
-	verdict = Solve.prove_within(
-		{ first: Solve.u32, count: Solve.u32 }.Solve,
-		|v| {
-			first = v.first.to_width(33)
-			count = v.count.to_width(33)
-			limit = Solve.Uint.from_u64(0x110000).to_width(33)
-			allows = Solve.all([first.lte(limit), count.lte(limit - first)])
-			ends_inside = (first + count).lte(limit)
-			Solve.all([allows.implies(ends_inside), ends_inside.implies(allows)])
-		},
-		1024,
-	)
-	match verdict {
-		Ok(Proved) => True
-		other => crash "format 10 span bound: ${Str.inspect(other)}"
-	}
-}
+span_bound = |_| Proof.check(proof_config)
 
 fixture : U64, List(U64) -> List(U8)
 fixture = |first, glyphs| {
@@ -66,4 +52,18 @@ rejects = |first, glyphs| {
 		Err([BadTable({ table: "cmap", offset: _ })]) => True
 		_ => False
 	}
+}
+
+proof_config = Solve.ProofTarget.{
+	name: "cmap10-unicode-range",
+	vars: { first: Solve.u32, count: Solve.u32 }.Solve,
+	claim: |v| {
+		first = v.first.to_width(33)
+		count = v.count.to_width(33)
+		limit = Solve.Uint.from_u64(0x110000).to_width(33)
+		allows = Solve.all([first.lte(limit), count.lte(limit - first)])
+		ends_inside = (first + count).lte(limit)
+		Solve.all([allows.implies(ends_inside), ends_inside.implies(allows)])
+	},
+	budget: 1024,
 }

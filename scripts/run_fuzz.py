@@ -6,7 +6,7 @@ binary's supervised `run` command, which writes a report, a log and any
 reproducing failure inputs. Working state lives under `.roc-font-tmp/fuzz/`
 (or `$ROC_FONT_TMPDIR/fuzz/`):
 
-    bin/<target>                 built target binaries
+    bin/<suite>                  built target binaries
     corpus/<target>/             evolving campaign corpus, reseeded on every run
     smoke-corpus/<target>/       seeds only, recreated for every smoke run
     runs/<target>/<mode>/        last run's report.json, summary.md, run.log
@@ -41,6 +41,7 @@ import os
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -63,6 +64,7 @@ WORK_ROOT = TMP_ROOT / "fuzz"
 
 # The published roc-star bundle every suite and workload must declare.
 ROC_STAR_RELEASE = "0.10.0"
+MAX_FONT_INPUT = 2 * 1024 * 1024
 ROC_STAR_URL = "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst"
 ROC_STAR_SHA256 = "bf21eefded900c498ec7f57747d5677945eb7962887f0917b776ed1a697fbb28"
 
@@ -104,7 +106,7 @@ TARGETS: dict[str, TargetConfig] = {
         seeds=FUZZ_ROOT / "seeds" / "font-read.json",
         dictionary=FUZZ_ROOT / "dictionaries" / "font.dict",
         font_prefix=b"",
-        max_input_size=1048576,
+        max_input_size=MAX_FONT_INPUT,
         timeout=10,
         contract=(
             "reading is total and deterministic; a rejection names a problem; "
@@ -118,7 +120,7 @@ TARGETS: dict[str, TargetConfig] = {
         seeds=FUZZ_ROOT / "seeds" / "font-shape.json",
         dictionary=FUZZ_ROOT / "dictionaries" / "font.dict",
         font_prefix="office -> A*B fi".encode("utf-8") + b"\xff",
-        max_input_size=1048576,
+        max_input_size=MAX_FONT_INPUT,
         timeout=10,
         contract=(
             "substitution is deterministic, keeps clusters in range and "
@@ -146,7 +148,7 @@ TARGETS: dict[str, TargetConfig] = {
         seeds=FUZZ_ROOT / "seeds" / "font-indic.json",
         dictionary=FUZZ_ROOT / "dictionaries" / "font.dict",
         font_prefix="र्कि क्ति र्‍क र्‌क ि।".encode("utf-8") + b"\xff",
-        max_input_size=1048576,
+        max_input_size=MAX_FONT_INPUT,
         timeout=10,
         contract=(
             "Hindi dev2 shaping is deterministic, keeps UTF-8 cluster "
@@ -308,7 +310,7 @@ TARGETS: dict[str, TargetConfig] = {
         seeds=FUZZ_ROOT / "seeds" / "font-math.json",
         dictionary=FUZZ_ROOT / "dictionaries" / "narrow.dict",
         font_prefix=b"",
-        max_input_size=1048576,
+        max_input_size=MAX_FONT_INPUT,
         timeout=10,
         contract=(
             "MATH constants, corrections, corner kerns and constructions: "
@@ -577,6 +579,14 @@ See docs/fuzzing.adoc, "Distilling failures".""",
     )
 
 
+def passed(report: dict, name: str) -> bool:
+    """A successful process must also have explored a usable input."""
+    exploration = report.get("exploration") or {}
+    return (report.get("format") == "roc-star-quality/2"
+            and report.get("target") == name and report.get("outcome") == "passed"
+            and exploration.get("status") == "passed" and exploration.get("accepted", 0) > 0)
+
+
 def run_target(name: str, mode: str, args: argparse.Namespace) -> dict[str, object]:
     config = TARGETS[name]
     max_input_size = args.max_input_size or config.max_input_size
@@ -627,14 +637,16 @@ def run_target(name: str, mode: str, args: argparse.Namespace) -> dict[str, obje
     exploration = report.get("exploration") or {}
     result.update(
         outcome=report.get("outcome") or f"exit {return_code}",
-        finding=report.get("finding_kind"),
+        finding=exploration.get("finding_kind"),
         units=exploration.get("attempted"),
         accepted=exploration.get("accepted"),
         rejected=exploration.get("rejected"),
         report=display(report_dir),
         return_code=return_code,
     )
-    if return_code != 0 or result["outcome"] != "passed":
+    if return_code or not passed(report, name):
+        if result["outcome"] == "passed":
+            result["outcome"] = "invalid evidence"
         print("\n".join(log_tail), file=sys.stderr)
         crashes = harvest(name, report_dir)
         result["crashes"] = [display(path) for path in crashes]
@@ -669,6 +681,40 @@ def run_mode(args: argparse.Namespace) -> int:
     return 0 if all(result["outcome"] == "passed" for result in results) else 1
 
 
+def verify_suite(binary: Path, expected: dict[str, str]) -> int:
+    """Require a complete, certified report for the declared proof and search targets."""
+    directory = WORK_ROOT / "runs" / "spec"
+    directory.mkdir(parents=True, exist_ok=True)
+    database = directory / "verification.sqlite"
+    database.unlink(missing_ok=True)
+    command = [str(binary), "suite", "--only=solve,model", "--certify", "--agent", f"--db={database}"]
+    print(f"+ {shlex.join(command)}", flush=True)
+    result = subprocess.run(command, cwd=ROOT)
+    if result.returncode:
+        return result.returncode
+
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
+        db.row_factory = sqlite3.Row
+        rows = list(db.execute("SELECT * FROM v_assurance_summary"))
+    actual = {row["name"]: row["kind"] for row in rows}
+    if actual != expected or len(actual) != len(rows):
+        print(f"incomplete suite inventory: expected {expected}, received {actual}", file=sys.stderr)
+        return 1
+    status = 0
+    for row in rows:
+        if row["kind"] == "solve":
+            complete = (row["claim_count"] == row["certified_claims"] > 0
+                        and not row["vacuity_ignored_claims"] and not row["vacuity_incomplete_claims"]
+                        and not row["vacuous_claims"] and not row["disabled_claims"])
+        else:
+            complete = (row["model_extent"] == "Exhausted" and row["dedup_mode"] == "Exact"
+                        and row["goals_total"] == row["goals_reached"] > 0 and row["dead_events"] == 0)
+        if not complete or row["trust_level"] != "full" or row["status"] != "verified":
+            print(f"{row['name']}: insufficient evidence: {row['evidence_summary']}", file=sys.stderr)
+            status = 1
+    return status
+
+
 def spec_smoke(args: argparse.Namespace) -> int:
     problems = check_pin(quiet=True)
     for problem in problems:
@@ -690,8 +736,20 @@ def spec_smoke(args: argparse.Namespace) -> int:
                   f"--roc-version={command_output([args.roc, 'version'])}",
                   f"--platform-release={ROC_STAR_RELEASE}",
                   f"--platform-sha256={ROC_STAR_SHA256}"]
-    status = 0
-    for name in inventory.stdout.splitlines():
+    verification = {}
+    fuzz = []
+    for line in inventory.stdout.splitlines():
+        name, _, kind = line.partition("\t")
+        if not kind:
+            fuzz.append(name)
+        elif kind in ("solve", "model explore"):
+            verification[name] = kind.replace(" ", "_")
+        else:
+            raise ValueError(f"unrecognised spec target: {line}")
+    if not fuzz or set(verification.values()) != {"solve", "model_explore"}:
+        raise ValueError("expected fuzz targets, proofs and exhaustive searches in the spec suite")
+    status = verify_suite(binary, verification)
+    for name in fuzz:
         report_dir = WORK_ROOT / "runs" / "spec" / name
         if report_dir.exists():
             shutil.rmtree(report_dir)
@@ -714,6 +772,9 @@ def spec_smoke(args: argparse.Namespace) -> int:
             status = 1
             continue
         report = json.loads(report_path.read_text(encoding="utf-8"))
+        if not passed(report, name):
+            print(f"{name}: incomplete exploration at {display(report_path)}", file=sys.stderr)
+            status = 1
         goals = report.get("goals") or {}
         if goals.get("required"):
             for goal in goals["inventory"]:
@@ -795,7 +856,7 @@ def make_parser() -> argparse.ArgumentParser:
                        help=f"inputs per target (default: the target's smoke_runs, {SMOKE_RUNS} for most)")
     smoke.add_argument("--seed", type=int, default=SMOKE_SEED, help=f"libFuzzer seed (default {SMOKE_SEED})")
 
-    spec = sub.add_parser("spec-smoke", help="build and run the optimized spec model targets")
+    spec = sub.add_parser("spec-smoke", help="certify proofs, exhaust models and fuzz longer histories")
     add_build_options(spec)
     spec.add_argument("--runs", type=positive_int, default=200)
     spec.add_argument("--seed", type=int, default=SMOKE_SEED)

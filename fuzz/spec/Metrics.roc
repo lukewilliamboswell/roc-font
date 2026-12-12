@@ -1,6 +1,7 @@
 import build.FontBuild
 import font.Font
 import star.Solve
+import Proof
 
 # OpenType hmtx, hhea and maxp: a long metric stores an advance and a
 # bearing, and each remaining glyph stores only its own bearing. The last
@@ -9,37 +10,14 @@ import star.Solve
 # https://learn.microsoft.com/en-us/typography/opentype/spec/hhea
 # https://learn.microsoft.com/en-us/typography/opentype/spec/maxp
 Metrics := [].{
+	proof_target = Solve.prove_target(proof_config)
+
 	# The nonzero counts come from uint16 fields. Use 18 bits for
 	# byte arithmetic, enough for 4 * 65535 (the largest long array).
 	# This claim covers conforming counts, where the reader's clamp of
 	# numberOfHMetrics to numGlyphs leaves the count unchanged.
 	advance_offsets_fit : {} -> Bool
-	advance_offsets_fit = |{}| {
-		verdict = Solve.prove_within(
-			{ long: Solve.u16, glyphs: Solve.u16, glyph: Solve.u16 }.Solve,
-			|v| {
-				long = v.long.to_width(18)
-				glyphs = v.glyphs.to_width(18)
-				glyph = v.glyph.to_width(18)
-				has_advance = glyph.lt(long)
-				# TableHmtx.from_tables: 4 * glyph.min(long - 1).
-				row = Solve.if_else(has_advance, glyph, long - 1)
-				at = 4 * row
-				Solve.all([long.neq(0), long.lte(glyphs), glyph.lt(glyphs)]).implies(
-					Solve.all([
-						has_advance.implies(row.eq(glyph)),
-						has_advance.not().implies((row + 1).eq(long)),
-						(at + 2).lte(4 * long),
-					]),
-				)
-			},
-			512,
-		)
-		match verdict {
-			Ok(Proved) => True
-			other => crash "horizontal advance offset proof: ${Str.inspect(other)}"
-		}
-	}
+	advance_offsets_fit = |{}| Proof.check(proof_config)
 
 	# The proof models arithmetic. Check that the compiled readers and
 	# public queries assign the distinct advances and signed bearings to
@@ -96,4 +74,26 @@ Metrics := [].{
 
 	check : {} -> Bool
 	check = |{}| Metrics.advance_offsets_fit({}) and [1, 2, 3, 4].all(Metrics.read_at_split) and Metrics.read_above_u16_offset({})
+}
+
+proof_config = Solve.ProofTarget.{
+	name: "hmtx-advance-offsets",
+	vars: { long: Solve.u16, glyphs: Solve.u16, glyph: Solve.u16 }.Solve,
+	claim: |v| {
+		long = v.long.to_width(18)
+		glyphs = v.glyphs.to_width(18)
+		glyph = v.glyph.to_width(18)
+		has_advance = glyph.lt(long)
+		# TableHmtx.from_tables: 4 * glyph.min(long - 1).
+		row = Solve.if_else(has_advance, glyph, long - 1)
+		at = 4 * row
+		Solve.all([long.neq(0), long.lte(glyphs), glyph.lt(glyphs)]).implies(
+			Solve.all([
+				has_advance.implies(row.eq(glyph)),
+				has_advance.not().implies((row + 1).eq(long)),
+				(at + 2).lte(4 * long),
+			]),
+		)
+	},
+	budget: 512,
 }
