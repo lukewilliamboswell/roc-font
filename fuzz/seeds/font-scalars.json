@@ -1,6 +1,9 @@
 {
-  "about": "Caller scalar records. The first byte selects direction, whether starts are above 32 bits, and whether to keep all input valid. Each remaining byte selects a scalar and an offset change.",
+  "about": "Caller scalar records. The first byte selects direction, whether starts are above 32 bits, and whether to keep all input valid. Each remaining byte selects a scalar and an offset change. Bits 3 to 7 plus one select the group size for the separate cluster range check.",
   "seeds": [
+    {"why": "Three RTL scalars per cluster near U64.highest, with a partial final group", "parts": [{"hex": "15 00 02 02 00"}]},
+    {"why": "The clipped end falls inside the four-byte gap between two starts", "parts": [{"hex": "00 00 06"}]},
+    {"why": "All 16 small-run scalars share a start, the large run has four groups", "parts": [{"hex": "fc 00 00 00 00"}]},
     {"why": "empty run", "parts": [{"hex": "00"}]},
     {"why": "LTR kerning with letter starts", "parts": [{"hex": "00 00 05"}]},
     {"why": "RTL brackets and a shared start above 32 bits", "parts": [{"hex": "01 08 00 05 0c"}]},

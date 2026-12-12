@@ -1,6 +1,9 @@
 {
   "about": "UTF-8 Hindi text followed by FF and an optional font. Text-only seeds exercise the built dev2 face. The runner appends real fonts to a Hindi prefix and the FF separator.",
   "seeds": [
+    {"why": "An orphan vowel extends the preceding danda but still gets a dotted circle", "parts": [{"text": "ि।ि।ि।"}, {"hex": "ff"}]},
+    {"why": "The matra moves before ka and the reph moves after it", "parts": [{"text": "र्कि"}, {"hex": "ff"}]},
+    {"why": "A prebase matra without reph", "parts": [{"text": "कि"}, {"hex": "ff"}]},
     {"why": "empty input after selecting the dev2 layout", "parts": [{"hex": "ff"}]},
     {"why": "prebase matra and formed reph", "parts": [{"text": "र्कि कि"}, {"hex": "ff"}]},
     {"why": "joiner, nonjoiner and orphan matra", "parts": [{"text": "ि। र्‍क र्‌क"}, {"hex": "ff"}]},

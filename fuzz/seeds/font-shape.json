@@ -1,6 +1,7 @@
 {
   "about": "Reviewed starting inputs for the font-shape target. Each input is UTF-8 text (invalid sequences are replaced), optionally followed by a 0xFF byte and a font or font recipe as font-read takes it; without a usable font the text is shaped with Inter. scripts/run_fuzz.py also adds each real font from tests/fonts/ and tests/corpus/ after a short text and the 0xFF marker.",
   "seeds": [
+    {"why": "Mixed byte widths with repeated grapheme starts and an emoji joiner", "parts": [{"text": "Aéאְ👩‍💻Z"}]},
     {"why": "empty text", "parts": []},
     {"why": "plain Latin text", "parts": [{"text": "Hello, world!"}]},
     {"why": "ligature candidates", "parts": [{"text": "office affine ffi ffl fl fi"}]},
