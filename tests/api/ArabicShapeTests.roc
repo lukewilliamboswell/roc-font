@@ -78,6 +78,7 @@ expect {
 	run.glyphs == [7, 5, 6] and run.clusters == [5, 2, 0] and run.flags == [0, 0, 0]
 }
 
+## Context can change the joining form without adding clusters or flags.
 expect {
 	left = Font.shape(face, "ل", Font.ShapeOptions.{ script: "Arab", arabic_context: Font.ArabicContext.{ after: "َا" } })
 	right = Font.shape(face, "ل", Font.ShapeOptions.{ script: "Arab", arabic_context: Font.ArabicContext.{ before: "لَ" } })
@@ -85,6 +86,21 @@ expect {
 	outside = Font.shape(face, "ل", Font.ShapeOptions.{ script: "Arab", arabic_context: Font.ArabicContext.{ after: "َََََا" } })
 	left.glyphs == [12] and right.glyphs == [8] and edge.glyphs == [6] and outside.glyphs == [6]
 		and left.clusters == [0] and right.clusters == [0] and left.flags == [0] and right.flags == [0]
+}
+
+## A joining letter counts at the fifth scalar on either side, never the sixth.
+expect {
+	# U+E0100 is transparent and takes four UTF-8 bytes. The outer emoji
+	# straddles the byte window when four selectors separate the letters.
+	four = Str.repeat("\u(E0100)", 4)
+	# Five two-byte marks leave the sixth scalar inside the byte window.
+	five = Str.repeat("\u(64E)", 5)
+	glyphs = |context| Font.shape(face, "ل", Font.ShapeOptions.{ script: "Arab", arabic_context: context }).glyphs
+	{
+		before: glyphs(Font.ArabicContext.{ before: "\u(1F600)ل${four}" }),
+		after: glyphs(Font.ArabicContext.{ after: "${four}ا\u(1F600)" }),
+		outside: glyphs(Font.ArabicContext.{ before: "ل${five}", after: "${five}ا" }),
+	} == { before: [8], after: [12], outside: [6] }
 }
 
 # A deliberately expansive, valid rlig runs after joining and obeys the

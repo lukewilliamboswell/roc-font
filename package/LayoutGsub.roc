@@ -2199,14 +2199,8 @@ LayoutGsub := {
 		} else if kind == 6 {
 			LayoutGsub.ots_chain(ctx, format, at, after)
 		} else if kind == 7 {
-			# layout.cc 1546-1580: format 1 pointing at a subtable of another
-			# valid type, past the 8-byte header and inside the table.
-			real = LayoutGsub.u16(data, at + 2)
-			offset = LayoutGsub.u32(data, at + 4)
-			if !LayoutGsub.fits(at, 8, size) or format != 1 or real < 1 or real > 8 or real == 7 or offset < 8 or at + offset >= size {
-				return Err(Bad(at))
-			}
-			LayoutGsub.ots_subtable(ctx, real, at + offset, after)
+			extension = LayoutCommon.read_extension(data, { at, table: Gsub })?
+			LayoutGsub.ots_subtable(ctx, extension.kind, extension.target, after)
 		} else {
 			# gsub.cc 394-493: backtrack and lookahead coverages, substitutes
 			# below the glyph count, then the coverages. OTS does not check

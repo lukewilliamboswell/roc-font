@@ -47,6 +47,21 @@ LayoutCommon := {
 		if (total > 8 * data.len() + 16384) Err(Bad(at)) else Ok(total)
 	}
 
+	## An extension points past its eight-byte header to a subtable in the
+	## same layout table. GSUB reserves type 7 and GPOS type 9 for extensions.
+	read_extension : List(U8), { at : U64, table : [Gsub, Gpos] } -> Try({ kind : U64, target : U64 }, [Bad(U64)])
+	read_extension = |data, { at, table }| {
+		if !Bytes.fits(at, 8, data.len()) or Bytes.u16(data, at) != 1 {
+			return Err(Bad(at))
+		}
+		kind = Bytes.u16(data, at + 2)
+		offset = Bytes.u32(data, at + 4)
+		if kind < 1 or kind > 8 or (table == Gsub and kind == 7) or offset < 8 or at + offset >= data.len() {
+			return Err(Bad(at))
+		}
+		Ok({ kind, target: at + offset })
+	}
+
 	## Check the script and feature lists of a `GSUB` or `GPOS` table.
 	## Problems give their offset in the table. Returns the work spent too.
 	read : List(U8) -> Try({ common : LayoutCommon, steps : U64 }, [Bad(U64)])

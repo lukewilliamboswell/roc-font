@@ -779,13 +779,8 @@ FontBuild :: {}.{
 	## `flagged_listing` as version 1.1, with a `FeatureVariations` table
 	## (`FontBuild.feature_variations`).
 	flagged_layout_varied : Str, List(U64), List({ kind : U64, flag : U64, set : U64, subtables : List(List(U8)) }), List(U8) -> List(U8)
-	flagged_layout_varied = |tag, listed, lookups, variations| {
-		plain = FontBuild.flagged_listing(tag, listed, lookups)
-		# The three offsets of the version 1.0 header move by the 4 bytes of
-		# the `FeatureVariations` offset, which points after the rest.
-		moved = |at| FontBuild.u16(((plain.get(at) ?? 0).to_u64() * 256 + (plain.get(at + 1) ?? 0).to_u64()) + 4)
-		FontBuild.u32(0x00010001).concat(moved(4)).concat(moved(6)).concat(moved(8)).concat(FontBuild.u32(plain.len() + 4)).concat(plain.drop_first(10)).concat(variations)
-	}
+	flagged_layout_varied = |tag, listed, lookups, variations|
+		with_feature_variations({ layout: FontBuild.flagged_listing(tag, listed, lookups), variations })
 
 	# ------------------------------------------------------------ names
 
@@ -1194,11 +1189,8 @@ FontBuild :: {}.{
 	## `layout` as version 1.1, with a `FeatureVariations` table
 	## (`layout_variations`).
 	layout_varied : Str, List({ tag : Str, lookups : List(U64) }), List({ kind : U64, subtables : List(List(U8)) }), List(U8) -> List(U8)
-	layout_varied = |script, features, lookups, variations| {
-		plain = FontBuild.layout(script, features, lookups)
-		moved = |at| FontBuild.u16(((plain.get(at) ?? 0).to_u64() * 256 + (plain.get(at + 1) ?? 0).to_u64()) + 4)
-		FontBuild.u32(0x00010001).concat(moved(4)).concat(moved(6)).concat(moved(8)).concat(FontBuild.u32(plain.len() + 4)).concat(plain.drop_first(10)).concat(variations)
-	}
+	layout_varied = |script, features, lookups, variations|
+		with_feature_variations({ layout: FontBuild.layout(script, features, lookups), variations })
 
 	# ------------------------------------------------------------ parity fonts
 
@@ -1324,6 +1316,32 @@ FontBuild :: {}.{
 			{ name: "rand-after-liga", data: FontBuild.parity_font(gsub([{ tag: "liga", lookups: [0] }, { tag: "rand", lookups: [1] }], [ligature_lookup, alternate_lookup])) },
 		]
 	}
+}
+
+# The version 1.1 header adds a four-byte offset to FeatureVariations.
+# Shift the three list offsets and keep their contents in the same order.
+with_feature_variations : { layout : List(U8), variations : List(U8) } -> List(U8)
+with_feature_variations = |{ layout, variations }| match layout {
+	[0, 1, 0, 0, script_hi, script_lo, feature_hi, feature_lo, lookup_hi, lookup_lo, ..] => {
+		shift = |high, low| U16(high.to_u64() * 256 + low.to_u64() + 4)
+		FontBuild.pack([
+			U32(0x00010001),
+			shift(script_hi, script_lo),
+			shift(feature_hi, feature_lo),
+			shift(lookup_hi, lookup_lo),
+			Ref32(variations),
+			Raw(layout.drop_first(10)),
+		])
+	}
+	_ => crash "FontBuild.with_feature_variations expected a complete version 1.0 header"
+}
+
+## The three lists move four bytes and the variations follow the last list.
+expect {
+	lists = [0, 0, 0, 0, 0, 0]
+	layout = [0, 1, 0, 0, 0, 10, 0, 12, 0, 14].concat(lists)
+	variations = [0, 1, 0, 0, 0, 0, 0, 0]
+	with_feature_variations({ layout, variations }) == [0, 1, 0, 1, 0, 14, 0, 16, 0, 18, 0, 0, 0, 20].concat(lists).concat(variations)
 }
 
 expect FontBuild.u16(0x1234) == [0x12, 0x34]

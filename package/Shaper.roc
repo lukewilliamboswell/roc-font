@@ -16,18 +16,16 @@ import Sorted
 import TablePost
 import TableCmap
 
-## Shaping follows HarfBuzz 14.6.0's default, Hebrew, Arabic, Thai and
-## modern Devanagari Hindi paths. It chooses lookups for a script, language,
-## direction and features (a plan, as
-## `hb-ot-map.cc` and `hb-ot-shape.cc` build one), then preparing the text
-## (Unicode properties, grapheme clusters, the script's own direction,
-## Thai SARA AM, mirroring, normalisation by what the font maps and automatic fractions),
-## substituting, positioning (with HarfBuzz's fallbacks for spaces and
-## for marks in fonts without `GPOS`) and finishing the run (hiding
-## default-ignorable characters, unsafe-to-break flags).
+## Horizontal shaping follows HarfBuzz 14.6.0 for the default shaper,
+## Hebrew, Arabic, Thai and modern Devanagari Hindi. A plan selects
+## lookups for the script, language, direction and requested features.
 ##
-## Internal. The horizontal layout plan uses HarfBuzz's two monotone
-## cluster levels and its limit of 27 bits for non-global feature masks.
+## Each run starts with Unicode properties and clusters. The shaper
+## handles script direction, Thai SARA AM, mirroring, normalisation and
+## automatic fractions before substitution and positioning. It then
+## hides default-ignorable characters and sets unsafe-to-break flags.
+## The plan supports both monotone cluster levels and reserves 27 bits
+## for non-global feature masks.
 Shaper :: {}.{
 
 	Options : {
@@ -423,8 +421,8 @@ Shaper :: {}.{
 			Joining({
 				masks: { isol: one_mask_of(Shaper.tag("isol")), fina: one_mask_of(Shaper.tag("fina")), medi: one_mask_of(Shaper.tag("medi")), init: one_mask_of(Shaper.tag("init")) },
 				context: {
-					before: ShaperArabic.context_connects(Shaper.context_nearest(options.arabic_context.before, True), True),
-					after: ShaperArabic.context_connects(Shaper.context_nearest(options.arabic_context.after, False), False),
+					before: has_arabic_join(options.arabic_context.before, Before),
+					after: has_arabic_join(options.arabic_context.after, After),
 				},
 			})
 		} else {
@@ -664,28 +662,6 @@ Shaper :: {}.{
 			$i = $i + width
 		}
 		$out
-	}
-
-	## Decode at most five whole UTF-8 scalars' worth of bytes from the
-	## appropriate edge. Five scalars may occupy at most twenty bytes.
-	context_nearest : Str, Bool -> List(U32)
-	context_nearest = |text, before| {
-		bytes = text.to_utf8()
-		count = bytes.len()
-		continuation = |i| ((bytes.get(i) ?? 0).bitwise_and(0xC0)) == 0x80
-		if before {
-			var $start = count.max(20) - 20
-			while $start < count and continuation($start) {
-				$start = $start + 1
-			}
-			Shaper.decode_bytes(bytes.drop_first($start)).fold([], |nearest, c| nearest.prepend(c.scalar))
-		} else {
-			var $end = count.min(20)
-			while $end > 0 and continuation($end) {
-				$end = $end - 1
-			}
-			Shaper.decode_bytes(bytes.take_first($end)).map(|c| c.scalar)
-		}
 	}
 
 	clamp : I64 -> I32
@@ -1509,4 +1485,31 @@ Shaper :: {}.{
 		}
 		$out
 	}
+}
+
+# A UTF-8 scalar takes at most four bytes. Trim any partial scalar at
+# the far edge of the window, then scan from the run outwards.
+has_arabic_join : Str, [Before, After] -> Bool
+has_arabic_join = |text, edge| {
+	bytes = text.to_utf8()
+	count = bytes.len()
+	window = count.min(4 * ShaperArabic.context_limit)
+	continuation = |i| ((bytes.get(i) ?? 0).bitwise_and(0xC0)) == 0x80
+	nearest = match edge {
+		Before => {
+			var $start = count - window
+			while $start < count and continuation($start) {
+				$start = $start + 1
+			}
+			Shaper.decode_bytes(bytes.drop_first($start)).fold([], |scalars, c| scalars.prepend(c.scalar))
+		}
+		After => {
+			var $end = window
+			while $end > 0 and $end < count and continuation($end) {
+				$end = $end - 1
+			}
+			Shaper.decode_bytes(bytes.take_first($end)).map(|c| c.scalar)
+		}
+	}
+	ShaperArabic.is_joining_context(nearest, edge)
 }
