@@ -4,7 +4,8 @@ Use issues for bugs and design discussion, and pull requests for changes.
 Say what behaviour changes, why, and how you checked it. Report a suspected
 vulnerability privately, as [SECURITY.md](SECURITY.md) describes.
 
-Read [AGENTS.md](AGENTS.md) before your first change. It explains the
+Start with the [contributor guide](https://lukewilliamboswell.github.io/roc-font/architecture.html)
+for the design and where to make a change. [AGENTS.md](AGENTS.md) explains the
 package boundary, how to handle untrusted font bytes and which checks
 to run for each kind of change.
 
@@ -59,7 +60,7 @@ blueprint run check -- --skip fuzz-smoke
 
 ### Test what you fly
 
-The checks test the bundle users import, never the source tree. Before
+Consumer checks use the bundle users import. Before
 the steps, `scripts/check.roc` runs `roc bundle package/main.roc` once,
 serves the bundle from a loopback address (`scripts/flight.py`) and
 compiles every consumer of the package (the API tests in `tests/api/`, the
@@ -112,11 +113,12 @@ the spec suite's SQLite database, and any saved inputs under
 `.roc-font-tmp/fuzz/crashes/`. The mirror shares these directories with
 the checkout through `ROC_FONT_TMPDIR`.
 
-### The compiler moves
+### Check compiler compatibility
 
 If a new nightly breaks a pull request, compare the failure with the
 latest scheduled run of `ci.yml` on `main`. That job runs the same product
-checks every day. Fix a compiler-caused break in its own pull request.
+checks every day. Fix a compiler-caused break in its own pull request. For allocation
+changes, follow the [baseline procedure](docs/benchmarks.adoc#allocation-ratchet).
 
 Published final releases are covered by `.github/workflows/nightly.yml`,
 roc-automation's shared nightly compatibility check: every day it builds
@@ -131,54 +133,17 @@ final version from `roc-lang/roc` and runs the tests and examples against
 the same bundle. Pull requests run this check too. The stable release
 follows upstream independently of the compiler pinned for scripts.
 
-The hosted checks reuse the selected compiler archive by SHA-256 and verify
-the restored bytes. Blueprint separately verifies cached artifacts for each
-job's locked tool set before running its tasks.
-
 The release workflow compares the public API with the latest final release.
 For a release candidate it checks the intended final version with
 `roc bump --expect`. If the latest nightly cannot compile an older published
 bundle, lock a compatible compiler for that release pair alone. Keep building
-and testing the candidate on the latest nightly. The November 7 nightly was
-needed for [0.1.1 to 0.1.2](docs/releases/0.1.2.adoc). That comparison ended
-when 0.1.2 shipped.
-
-## Where things live
-
-| Path | Contents |
-| --- | --- |
-| `package/` | the package; `package/main.roc` is what ships; each module's top-level `expect`s test internals the public API cannot observe |
-| `tests/api/` | tests of the public API, run against the served bundle as a consumer imports it |
-| `tests/support/` | test-only font builders, never reached from `package/main.roc` |
-| `tests/fonts/`, `tests/cases/` | test fonts with their licences, conformance cases and fixtures |
-| `tests/oracle/records/` | recorded reference results that `roc test` and the review replay |
-| `fuzz/` | roc-star fuzz and model targets, seeds and dictionaries |
-| `bench/` | benchmarks, roc-star workloads, the allocation baseline and comparison programs |
-| `tools/` | the conformance driver, oracle tooling and default-font pins |
-| `scripts/` | the check, fuzz, benchmark and conformance entry points |
-| `docs/` | the manual |
-
-Test modules and test fonts never enter the package's import graph, so
-`roc bundle` leaves them out.
-
-## Deeper guides
-
-Each kind of test has a chapter in the manual:
-
-- [docs/conformance.adoc](docs/conformance.adoc): cases, the driver,
-  recording oracle results, gating and known failures.
-- [docs/fuzzing.adoc](docs/fuzzing.adoc): each target's contract, running
-  longer, and turning a crash into a permanent `## fuzz regression:` expect.
-- [docs/benchmarks.adoc](docs/benchmarks.adoc): the timing comparison and
-  the allocation ratchet, and when to update the baseline.
-- [docs/default-fonts.adoc](docs/default-fonts.adoc): the shipped fonts,
-  their licences, provenance and how to verify them.
-- [docs/variable-fonts.adoc](docs/variable-fonts.adoc): variable-font
-  scope, numerics and testing plan.
-- [docs/architecture.adoc](docs/architecture.adoc): the design and the
-  reasons behind it, cited as "architecture §N".
+and testing the candidate on the latest nightly.
 
 ## Documentation
+
+Follow [roc-automation’s documentation guide](https://github.com/lukewilliamboswell/roc-automation/blob/main/docs/documentation.adoc#keep-documentation-current).
+Keep each task in one place. Check the website, Markdown and PDF after
+changing headings, links or examples.
 
 `roc docs package/main.roc` is the API reference and the authority for
 public names; the checks fail when it shows an internal helper. The manual
@@ -192,27 +157,17 @@ header row and explicit `cols`, and avoid escaped `\|` separators in cells.
 
 Write `docs/releases/<version>.adoc` for someone deciding whether to
 upgrade. Start with `= roc-font <version>`, include `{package-url}` in the
-example dependency, and include the file from `docs/releases.adoc`.
+example dependency, and keep release-specific changes on the release page.
+Check that the manual’s first example runs with the published compiler
+and examples archive when updating its links.
 A pull request renders the highest numbered notes with the locked
 `release-package render-notes` command. The workflow adds the tested compiler.
 
-The shared `release-package build` command in tools-0.14.0 expects only files
-directly under `package/`. Our bundle also carries the fonts and licences
-in `package/fonts/`. The release workflow runs `roc bundle`, verifies the
-font inventory against its pins and packages the examples with
+The workflow builds the bundle with `roc bundle`, checks the fonts and
+licences against their pins and packages the examples with
 `scripts/release_examples.roc`. The test job checks the transferred bundle
-in the consumer mirror, then runs `release-package test-archive` with an
-empty cache and the unchanged examples ZIP.
+and runs the unchanged examples ZIP with an empty cache.
 
 After the dry run passes and the notes reach `main`, dispatch **Release**
-from `main` with an unused version such as `0.3.0-rc1`. Only the protected
+from `main` with the unused version matching the notes. Only the protected
 publish job can attest and publish the tested assets.
-
-## When a new nightly changes results
-
-A new nightly can change formatting and allocation counts. Format the
-package and consumer files with that nightly. If the allocation check
-reports `compiler-changed`, reproduce the change on unmodified `main`
-before updating the baseline. In the pinned oracle Python environment,
-run `python3 scripts/bench.py --check --update-baseline`, review the
-diff and explain it in a separate change.

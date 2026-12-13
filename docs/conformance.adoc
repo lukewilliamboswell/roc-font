@@ -1,1072 +1,281 @@
 [#conformance-testing-roc-font]
-= Conformance testing roc-font
+= Check results against reference implementations
 :toc: left
 :toclevels: 2
 
-The conformance suite compares roc-font with recorded results from
-HarfBuzz, OTS, fontTools and Chrome. To replay the cases, you need
-Python's standard library and a Roc compiler. Install the reference
-tools only when recording new results.
-
 == Overview
 
-----
-tests/cases/*.jsonc --> scripts/conformance.py --(line protocol)--> tools/driver (native Roc)
-        |                   |      ^                                        |
-        |                   |      +------------ one result per request ----+
-        |                   +--> compare with records, known failures, scores
-        +--> scripts/record_oracle.py --> tests/oracle/records/*.jsonl
-                  (tools/oracle: uharfbuzz, OTS, fontTools; Chrome via Puppeteer)
-----
-
-Python is the driver: it parses the JSONC case files, normalises each case
-and streams minimal requests to the Roc harness, which never sees JSON or
-HarfBuzz's test syntax. HarfBuzz's `.tests` files are only an import source.
-
-[cols="1,3",options="header"]
-|===
-|Path |Role
-
-|`tests/cases/*.jsonc`
-|Our own cases (the authority), in the JSONC case format below. Among them:
-`static-defaults.jsonc` (the ten built-in faces), `default-fonts.jsonc`
-(the three variable fixtures at several locations),
-`collections.jsonc` (faces of `ttcf` files), `corpus-fonts.jsonc` (the
-pinned corpus fonts) and `chrome.jsonc` (Chrome widths).
-
-|`tests/cases/hb-curated/`, `tests/cases/hb-pending/`, `tests/cases/hb-fonts/`
-|Cases curated from HarfBuzz's suites: gating, scored (not passing yet), and
-the small fonts the gating ones use. Generated from `tests/cases/curated.jsonc`.
-
-|`tests/cases/harfbuzz/`
-|The full HarfBuzz import (git-ignored, scored, regenerated on demand).
-
-|`tests/cases/fixtures/`
-|Tiny crafted fonts for unhappy paths, made by `generate.py`.
-
-|`tests/oracle/records/<case file>.jsonl`
-|One oracle record per case, committed (except for `harfbuzz/`).
-
-|`tests/known-failures.json`
-|Gating differences we accept for now, each with a reason.
-
-|`tests/scores.json`
-|Scored suites and their counts (a ratchet).
-
-|`tests/corpus.json`, `tests/corpus/`
-|Pinned external fonts; the fetched copies are not committed.
-
-|`tools/driver/`
-|The native Roc harness (`main.roc`, and `Case.roc` for the request
-protocol and result notation, which has its own expects).
-
-|`tools/oracle/`
-|The oracle extractor (`extract.py`), its pinned libraries
-(`requirements.txt`, with hashes), the pinned OTS build (`ots.json`) and the
-Chrome width oracle (`chrome/`: `width.mjs`, `pin.json`, `package-lock.json`).
-
-|`scripts/conformance.py`, `scripts/record_oracle.py`, `scripts/fetch_corpus.py`
-|The review, the recorder and the corpus fetcher and importer;
-`scripts/_common.py` holds the JSONC parser, the case normaliser, case ids,
-record keys and the driver protocol they share.
-|===
-
-Nothing here is reachable from `package/main.roc`; the driver imports the
-package, never the reverse. No `.roc` file is generated.
+Use a conformance case when you need to know the exact answer for a
+particular font. The native driver imports the package bundle. The review
+compares its answers with committed records, so you can run it without
+installing HarfBuzz, OpenType Sanitizer (OTS) or Chrome.
 
 == Quick start
 
+From the checkout root, run one case file with differences shown, then
+the whole suite.
+
 [source,sh]
 ----
-python3 scripts/conformance.py               # build the driver, run every case, compare
-python3 scripts/conformance.py inter --diff  # one case file, with expected/actual
-
-# Only when cases, fonts or oracle versions change:
-python3 scripts/record_oracle.py --setup     # once: tools/oracle/.venv and ots-sanitize
-python3 scripts/record_oracle.py             # record what changed
+python3 scripts/conformance.py inter --diff
+python3 scripts/conformance.py
 ----
 
-The review prints a summary such as:
+Selectors match paths under `tests/cases/`. Use `--explain` to see the
+reader's diagnostics, `--verbose` to inspect individual results and
+`--strict` to fail on unsupported gating cases. A skipped case provides
+no evidence of agreement. Check whether its font needs fetching.
 
-----
-416 gating cases in 9 files: 311 agree, 52 known, 0 fail, 0 stale, 0 missing-record, 0 missing-font, 0 font-changed, 0 bad-expectation, 53 unsupported, 0 skipped; 0 bad known-failure ids
-scored hb-pending/M1-next: 16 cases, 0 agree, 12 differ, 4 unsupported, 0 skipped
-...
-driver: .roc-font-tmp/conformance/driver, 6117 requests in one process, 0.12 s; roc: ...
-----
+== The review
+
+=== Gating and scored suites
+
+A gating case must agree with the record or have a reviewed exception.
+Start with the first failure and rerun its file with `--diff`.
+
+[cols="1,3",options="header"]
+|===
+|Result |What to check
+|`FAIL` |Find the first differing glyph, position or table decision. Compare the exact face, location and options.
+|`STALE` |Remove the exception if the case now agrees, no longer exists or moved to a scored suite.
+|`MISSING-RECORD` |Check the case and font, then record the new input.
+|`MISSING-FONT` or `FONT-CHANGED` |Restore the expected file or review the changed pin and licence.
+|`BAD-EXPECTATION` |The literal expectation and reference disagree. Check the input and both results.
+|`unsupported` |The driver or reference cannot represent the request. Check the option it names.
+|===
+
+`tests/scores.json` selects scored suites by path prefix. These track
+agreement without individual exceptions. A drop fails. The review also
+detects new cases, improvements and changes in which cases agree, even
+at equal counts. A partial selection or a different skipped count cannot
+confirm the baseline. Fetch the same fonts and run the complete suite.
+After reviewing the differences, run
+`python3 scripts/conformance.py --update-scores` and inspect the diff.
+
+=== Known failures
+
+List each deliberate gating difference once in `tests/known-failures.json`,
+sorted by full case id, with a reason explaining both behaviours. For
+example, without HVAR, roc-font keeps the stored advances while HarfBuzz
+can derive them from outline variation data. See
+`tests/cases/gvar-advances.jsonc` for checks of both advances and shaping.
 
 == Case format
 
 === JSONC
 
-Case files are JSONC: JSON plus `//` line comments, `/* */` block comments
-and trailing commas. `scripts/_common.py` strips comments outside strings
-(keeping every character position, so error messages and line numbers match
-the file) and parses the rest with Python's `json`.
-
-A case file is an object:
+Choose the smallest input that distinguishes the decisions. For example,
+this case from `tests/cases/inter.jsonc` checks the space between T and o.
 
 [source,jsonc]
 ----
-// Free-form comments explain the file.
 {
-  "schema": 1,                         // optional; only 1 exists
-  "about": "…",                        // optional description
-  "defaults": {                        // optional: fields every case takes unless it sets them
-    "font": "../fonts/Inter-Regular-metrics.ttf"
-  },
+  "defaults": {"font": "../fonts/Inter-Regular-metrics.ttf"},
   "cases": [
-    { "id": "kern-avatar", "text": "AVATAR", "expected": "[2=0+1273|456=1+1273|…]" },
-    { "id": "ned", "text": "AVA", "options": { "output": ["ned"] }, "expected": "[2|456@1273,0|2@2546,0]" },
-    { "id": "soft-hyphen-hidden", "unicodes": "U+0041,U+00AD,U+0042", "expected": "oracle",
-      "reason": "default ignorables are hidden (architecture §6.2)" }
+    {"id": "kern-to", "text": "To", "expected": "[411=0+1162|790=1+1228]"}
   ]
 }
 ----
 
-`defaults` merges into each case; an `options` object merges key by key, and
-a case clears a default by setting the field to `null` (`font_sha256`,
-`face`, `glyphs` and the location fields). Decimal numbers are parsed
-exactly (as Python `Decimal`), so an axis value such as `87.5` reaches keys
-and the driver as written. Every problem in a file is reported at once (unknown fields,
-bad values, duplicate ids); a case with a problem is left out and the run
-fails.
+Case files accept line and block comments and trailing commas. A case
+overrides `defaults`. Its `options` merge by key. The full id here is
+`inter/kern-to`, the path below `tests/cases/` without the extension,
+followed by the case id.
 
 === Case fields
 
-[cols="1,1,4",options="header"]
+[cols="1,3",options="header"]
 |===
-|Field |Required |Meaning
-
-|`id`
-|yes
-|Unique within the file. The case's full id is `<file path under
-tests/cases without .jsonc>/<id>`, for example `inter/kern-avatar`; records
-and known failures use it. No spaces, `/`, `;`, `~`, `\` or quotes, and not
-starting with `line-`.
-
-|`kind`
-|no (`shape`)
-|`shape` (glyphs and positions), `read` (does the font read?), `width`
-(the text's total advance as Chrome lays it out), or a font-fact kind:
-`coords` (normalised variation coordinates), `advances` (per-glyph
-advances), `metrics` (line and decoration metrics) or `extents` (glyph ink
-boxes); see "Font-fact kinds". The format is extensible: another lower-case
-word parses, and is `unsupported` until an oracle and the driver answer it.
-
-|`font`
-|yes
-|Path relative to the case file (an absolute path is allowed; a missing one
-is skipped, as HarfBuzz does for system fonts).
-
-|`font_sha256`
-|for corpus fonts
-|The font's SHA-256. Required for fonts under `tests/corpus/`; a mismatch
-fails the run (`FONT-CHANGED`).
-
-|`text`, `unicodes`
-|no (empty text)
-|The text, as a string and/or as code points in hb-shape `--unicodes` syntax
-(`"U+0041,U+0056"`; `U+`, `u+`, `0x` or no prefix, separated by commas or
-spaces; also a list of such strings). When both are given they must agree.
-Surrogates and values past U+10FFFF are rejected. Only `shape` and `width`
-cases take text.
-
-|`glyphs`
-|for `advances`, `extents`
-|Glyph ids, `[0, 2, 456]`, or `"all"` (every glyph of the font, in order).
-Other kinds take none.
-
-|`face`
-|no (0)
-|The face of a collection (`ttcf`), as `ReadOptions.face`. Sent to the
-oracle as `--face-index=N`; imported HarfBuzz cases spell it that way in
-`hb_options`, and a case gives it only once. A face past the font reads as
-`read:reject` (roc-font's `NoSuchFace`), also for a single font and face 1.
-
-|`variations`, `variation`, `instance`
-|no (Regular)
-|Where a variable font is measured; see "Locations". Reading cases take
-none; a static font ignores them.
-
-|`options`
-|no
-|Structured shaping options (next table). Only `shape` cases take them.
-
-|`expected`
-|no (`"oracle"`)
-|An hb-shape result in glyph-id notation, `read:accept`/`read:reject`/
-`read:drop=<tags>`, or `width:<n>`: compared with the record (a mismatch is
-`BAD-EXPECTATION`). `"oracle"` (or `"*"`): the record is the only
-reference. `"?"`: `record_oracle.py --fill-expected` writes the oracle's
-result in its place. An expectation with glyph names is kept but not
-compared.
-
-|`reason`, `comment`
-|no
-|Why the case exists or what it shows.
-
-|`milestone`, `area`, `needs`
-|no
-|For curated cases: the milestone expected to make it pass, the feature
-area, and the capabilities still missing.
-
-|`source`
-|no
-|Provenance of an imported case: `suite`, `file`, `line`, `case` (the first
-16 hex digits of the SHA-256 of the normalised upstream line), `harfbuzz`
-(the release) and `expected` (HarfBuzz's own expectation).
+|Field |How to use it
+|`id`, `font` |Choose a unique id within the file and a font path relative to it. Include `font_sha256` for a corpus font.
+|`kind` |Use `shape` (default) for glyph positions, `width` for browser layout, `read` for acceptance or a font fact below.
+|`face` |Zero-based face in a collection. Defaults to zero.
+|`text`, `unicodes` |For shaping or width, supply text or code points such as `"U+0041,U+0056"`. If both appear they must agree. Omitting both gives empty text.
+|`glyphs` |For advances or extents, supply glyph ids such as `[0, 2, 456]` or `"all"`.
+|`expected` |Use `"oracle"` to rely on the record, a literal result to check it or `"?"` to fill it with `--fill-expected`.
+|`reason` |Explain which decision the case exposes.
 |===
 
 === Locations
 
-Three case fields select a variable font's location, mirroring roc-font's
-`Font.Variation` (architecture §5.7, `docs/variable-fonts.adoc` §5.1):
+For any kind except `read`, set a location with `variation` (named
+fields such as `{"weight":"Bold","width":87.5}`), `variations`
+(axis values such as `{"wght":700}`) or `instance` (a named instance
+index). Axes override named fields. An instance must stand alone.
 
-[source,jsonc]
-----
-{ "id": "office-bold", "text": "office", "variations": {"wght": 700, "opsz": 32} }   // axis tag -> design value
-{ "id": "office-named", "text": "office", "variation": {"weight": "Bold", "width": 87.5, "optical_size": 12} }
-{ "id": "office-black", "text": "office", "instance": 8 }                             // a named instance index
-----
-
-* `variations`: an object of axis tag (1-8 printable characters other than
-  space, `,`, `:`, `=`, `\` and quotes) to a number with at most 18
-  decimal places (a Roc `Dec`; magnitude at most 10^9). It becomes
-  `Font.Variation.{ axes: [...] }` in written order; a later entry wins. A
-  tag that is not four bytes, or that the font lacks, is ignored, as
-  roc-font ignores it, so a case can show that.
-* `variation`: the named-field form, testing roc-font's mapping itself.
-  `weight` is `Thin` ... `Black` (CSS 100-900) or an integer 0-65535;
-  `width` is `UltraCondensed` ... `UltraExpanded` (CSS `font-stretch`
-  percentages, `SemiCondensed` = 87.5) or a percentage; `optical_size` is
-  `"FontDefault"` or a size in CSS px (sets `opsz`). `variations` entries
-  are applied after these and win per tag.
-* `instance`: a named instance index, set on the oracle with
-  `hb_font_set_var_named_instance`. It cannot be combined with the other
-  two. An index past the font's instances is an oracle `error`.
-
-Omitting all three fields selects `Font.Variation.{}`, which sets
-`wght` to 400, `wdth` to 100 and `opsz` to the
-font's default optical size. The variable Merriweather and Fira Code
-fixtures default to Light in HarfBuzz. To select Regular consistently,
-`_common.resolve_location` reads `fvar` and passes every axis to the
-oracle. HarfBuzz clamps the values to the axis ranges. The record
-includes the resolved settings in `location`.
-
-[source,json]
-----
-"location":{"axes":[["wght","400"],["wdth","87.5"],["opsz","18"]],"default":false,
-            "fields":{"variation":{"width":"SemiCondensed"}}}
-----
-
-`fields` are the case's location fields in canonical form (decimal
-strings), `axes` the resolved values in `fvar` order, and `default` says
-whether every axis is at its default (the protocol 1 driver runs only
-those). A static font without location fields gets no `location`, so
-records made before locations existed keep their keys. Values are passed
-to HarfBuzz as the single-precision number nearest the decimal, as
-roc-font converts a `Dec`. At a non-default location every HarfBuzz query
-is made twice and the second answer recorded: HarfBuzz quantises a region
-scalar in a cache from its second evaluation on, the steady state roc-font
-models (`docs/variable-fonts.adoc` §3.3).
+By default the harness selects Regular weight, Normal width and the font's
+default optical size. Use a `coords` case to compare
+the normalised axes with HarfBuzz. At a non-default location the
+extractor repeats the HarfBuzz query and records the second answer to match
+the precision of cached region scalars.
 
 === Font-fact kinds
 
-[cols="1,2,3",options="header"]
+[cols="1,3",options="header"]
 |===
-|Kind |Takes |Result
-
-|`coords`
-|a location
-|`coords:<tag>=<F2Dot14>,...`: HarfBuzz's normalised coordinates
-(`hb_font_get_var_coords_normalized`, units of 1/16384) in `fvar` axis
-order, after `avar`. A static font gives `coords:`.
-
-|`advances`
-|`glyphs`, a location
-|`advances:<a>,<b>,...`: `hb_font_get_glyph_h_advance` per listed glyph
-(`HVAR` at a location).
-
-|`metrics`
-|a location
-|`metrics:` then `name=value` pairs separated by commas, in the order
-`ascent`, `descent`, `line_gap`, `cap_height`, `x_height`,
-`underline_position`, `underline_thickness`, `strikeout_position`,
-`strikeout_thickness`:
-`hb_ot_metrics_get_position_with_fallback` for the horizontal ascender,
-descender (negative below the baseline) and line gap, cap and x height,
-underline and strikeout offset and size (`MVAR` at a location). The record's
-`detail` keeps the values without fallback (null where the font has none).
-
-|`extents`
-|`glyphs`, a location
-|`extents:` then one entry per listed glyph, separated by a vertical bar:
-`<gid>=<x_min>,<y_min>,<x_max>,<y_max>`, the ink box
-from `hb_font_get_glyph_extents` (y up), or `<gid>=empty` for a glyph without
-outline (HarfBuzz reports a zero box or fails). At a non-default location
-the reader uses `gvar` when present.
+|Kind |What to compare
+|`coords` |Normalised coordinates after remapping, in axis order, in units of 1/16384.
+|`advances` |One horizontal advance per requested glyph in input order.
+|`metrics` |Line, capital, x-height and decoration metrics. The driver negates Roc's descent to match HarfBuzz. The record also keeps the values before fallback.
+|`extents` |Ink bounds with positive y up. The driver writes both empty and unknown boxes as `empty`. Test their distinction through the API.
 |===
-
-All values are font units at a scale of the units per em. Kinds other than
-`shape` take no options; `coords`, `metrics`, `advances` and `extents`
-take no text.
 
 === Options
 
-Options are structured; `scripts/_common.py` turns them into the equivalent
-hb-shape options, in the fixed order below, for the oracle and the record
-key. Shaping cases always carry `--no-glyph-names`; every other kind is sent with its selecting option
-(`--read-outcome`, `--width`, `--coords`, `--advances`, `--metrics`,
-`--extents`), part of its key, followed by `--face-index=N` for a face
-other than 0.
+Only shaping cases take `options`. Specify `script`, `language`,
+`direction` (`ltr` or `rtl`) and `features` such as `["-liga","kern[3:5]=0"]`.
+The driver accepts `cluster_level` 0 (graphemes) or 1 (characters).
+Set `utf8_clusters` to true for UTF-8 byte offsets. Otherwise clusters
+and feature ranges count code points. For imported cases, the harness
+supplies HarfBuzz's inferred script and direction if omitted. Local cases
+exercise the package defaults.
 
-[cols="2,2,1,1",options="header"]
-|===
-|Field |hb-shape option |Driver |Oracle
-
-|`direction`: `ltr`, `rtl`, `ttb`, `btt`
-|`--direction=`
-|`ltr` and `rtl` from protocol 3 (`ltr` only before)
-|yes
-
-|`script`, `language` (strings)
-|`--script=`, `--language=`
-|from protocol 3
-|yes
-
-|`features`, `variations` (lists of hb-shape items, e.g. `"-kern"`, `"salt=2"`, `"wght=700"`)
-|`--features=`, `--variations=` (comma-joined)
-|`variations` from protocol 2 (as `axis=` flags), `features` from
-protocol 3 (as `feature=` flags)
-|yes
-
-|`font_size` (integer)
-|`--font-size=`
-|when it equals the units per em
-|yes
-
-|`cluster_level` (0–3)
-|`--cluster-level=`
-|0 and 1 from protocol 3
-|yes
-
-|`output`: list of `ned`, `no-clusters`, `no-positions`, `no-advances`
-|`--ned` …
-|yes
-|yes
-
-|`utf8_clusters` (bool)
-|`--utf8-clusters`
-|yes
-|yes
-
-|`remove_default_ignorables` (bool)
-|`--remove-default-ignorables`
-|when the text has no default-ignorable code point
-|yes
-
-|`hb_options` (list)
-|verbatim (anything else hb-shape takes, e.g. `--single-par`, `--show-flags`)
-|`--font-funcs` (`ot` or `ft`) and `--single-par` (no effect on roc-font);
-`--face-index=N` from protocol 2
-|some
-|===
-
-In `hb_options`, `--single-par` is a no-op for the oracle: one buffer is
-always one paragraph.
-
-The `variations` option exists for imported HarfBuzz cases; our own cases
-use the `variations` case field, which every kind but `read` takes. Both
-end up in the resolved location (the option's items after the field's).
-
-When the driver cannot honour an option the review reports
-`unsupported:<hb-shape option>` without running the case; when the oracle
-cannot, the record's status is `unsupported`.
+Use `output` to request `no-clusters`, `no-positions`, `no-advances` or
+`ned`. Vertical directions, font sizes other than the units per em and
+removal of default ignorables when present are unsupported by the driver.
 
 === Result notation
 
-Results are `hb-shape`'s text notation (`hb_buffer_serialize`, text format)
-with glyph *ids*, because roc-font has no glyph names:
+In `[411=0+1162|790=1+1228]` the first glyph has id 411, cluster 0
+and horizontal advance 1162. Nonzero offsets appear before the advance as
+`@dx,dy`. With advances suppressed these positions include pen movement.
+An empty run is `[]`.
 
-----
-[gid=cluster@dx,dy+ax,ay|gid=cluster+ax|...]
-----
-
-* `=cluster` is absent with `no-clusters` or `ned`.
-* `@dx,dy` (offsets) appears only when one of them is non-zero.
-* `+ax` is the advance; `,ay` follows only when the vertical advance is
-  non-zero. Advances are absent with `no-advances` or `ned`, and then
-  `@x,y` becomes the pen position (the running sum of advances plus the
-  offset), as `hb_buffer_serialize` does.
-* `no-positions` drops offsets and advances.
-* Clusters are *code point indices*; with `utf8_clusters` they are UTF-8
-  byte offsets, the unit roc-font's API uses (architecture §5.2).
-* Values are font units (hb-shape's default size is the units per em).
-* An empty run is `[]`.
-
-Reading results are `read:accept` (the font reads and every table roc-font
-reads is usable), `read:reject`, or `read:drop=<tag>,<tag>` (a lenient reader
-drops these tables, architecture §4.4; only tables roc-font reads are listed,
-sorted). A shaping case whose font is rejected prints `read:reject`.
-
-Width results are `width:<n>`: the advance width of the whole text in font
-units with the browser's default features. The driver answers with the sum
-of its run's advances (advance plus kerning, as in its shaping result).
-On a variable font Chrome keeps each glyph's advance to 1/64 unit, where
-HarfBuzz and roc-font round each advance to an integer, so a width case
-whose record has a `location` with axes agrees when the two differ by at
-most half a unit per glyph (the code point count stands for the glyph
-count); everywhere else results compare as strings.
-
-The font-fact results are in "Font-fact kinds" above.
-
-Driver-only results: `unsupported:<option>`, `error:font-file` (the font
-could not be read from disk) and `error:malformed-request:<why>`.
+Reading yields `read:accept`, `read:reject` or `read:drop=` followed
+by sorted table tags. Width is `width:` followed by the advance in font
+units. Results compare exactly except for variable-font browser widths.
+Chrome retains fractional advances. The review allows half a font unit
+per input code point to account for rounding.
 
 == The driver
 
-`tools/driver/main.roc` is a basic-cli app importing `../../package/main.roc`;
-`conformance.py` always builds it against the served `roc bundle` output
-instead (`--replace-dep`, see below). It reads requests on stdin, one per line, reads each distinct font once (a
-cache keyed by path), and prints one line per request in order:
-
-----
-request:  <tag> TAB <font path> TAB <kind> TAB <items> TAB <flags>
-answer:   <tag> TAB <result> [TAB <reader's problems, with --explain>]
-----
-
-* `tag`: an opaque name echoed back; `conformance.py` sends the case id.
-* `font path`: as the driver should open it (absolute from the review).
-* `kind`: `shape`, `read` or `width`; from protocol 2 also `coords`,
-  `advances`, `metrics` and `extents`.
-* `items`: lower-case hexadecimal without prefix, comma-separated: the code
-  points for `shape` and `width` (empty for empty text), the glyph ids for
-  `advances` and `extents` (or the word `all`: every glyph, `0` to the glyph
-  count minus one), empty for the other kinds.
-* `flags`: comma-separated, from `no-clusters`, `no-positions`,
-  `no-advances`, `utf8-clusters` and `font-size=<n>` (the driver answers
-  `unsupported:--font-size=<n>` when `n` is not the font's units per em).
-
-*Protocol 2* adds the font-fact kinds and these flags, which only ever
-carry the case's own fields (resolving them to axes is roc-font's job, so
-the driver tests the mapping):
-
-[cols="1,3",options="header"]
-|===
-|Flag |Meaning for the driver
-
-|`face=<n>`
-|`Font.from_bytes(bytes, ReadOptions.{ face: n })`; absent means face 0.
-A face past the font prints `read:reject` like any rejected font.
-
-|`instance=<n>`
-|the font at named instance `n` (all its coordinates); never combined with
-the flags below.
-
-|`weight=<w>`
-|`Font.Variation.weight`: `Thin`, `ExtraLight`, `Light`, `Regular`,
-`Medium`, `SemiBold`, `Bold`, `ExtraBold`, `Black`, or a decimal integer
-for `Weight(n)`.
-
-|`width=<w>`
-|`Font.Variation.width`: `UltraCondensed`, `ExtraCondensed`, `Condensed`,
-`SemiCondensed`, `Normal`, `SemiExpanded`, `Expanded`, `ExtraExpanded`,
-`UltraExpanded`, or a decimal for `Percent(d)`.
-
-|`optical-size=<s>`
-|`Font.Variation.optical_size`: `FontDefault` or a decimal for `Size(d)`.
-
-|`axis=<tag>:<value>`
-|one `Font.Variation.axes` entry `{ tag, value }`, `value` a decimal
-(`-?[0-9]+(.[0-9]+)?`, at most 18 places); repeatable, in order, a later
-entry winning. The tag is passed through unchanged even when it is not four
-bytes (roc-font ignores it).
-|===
-
-With no location flag the driver measures at `Font.Variation.{}`
-(Regular, where `Font.from_bytes` leaves a font), never at the default
-instance; this matches the records, because `resolve_location` gives the
-oracle `wght` 400 (and every other axis) when a case names no location.
-The driver reads each distinct font path and face once and applies a
-request's location with `Font.at`, which shares the font's tables. Results of the new kinds use the
-notation of "Font-fact kinds" exactly: `coords:` lists every `fvar` axis by
-tag in `fvar` order; `advances:` one decimal per requested glyph;
-`metrics:` the nine fields in the order shown; `extents:` `|`-separated
-entries in request order. Under protocol 1 `_common.driver_request`
-answers `unsupported:kind=<kind>`, `unsupported:face` or
-`unsupported:location` without sending the case; it runs a case on a
-variable font only when every resolved axis is at its default (Inter at
-Regular, Merriweather and Fira Code at `wght` 300). `DRIVER_PROTOCOL` in
-`scripts/_common.py` names the protocol the driver speaks (2 since
-2026-10-24); it is the whole switch on the Python side. An imported case's
-`--variations=` values are sent in canonical decimal form (`.3` as `0.3`,
-`1.0` as `1`), which denotes the same number.
-
-The driver uses only the public API: `instance=<n>` takes the axis
-values `Font.instances` lists (an index past them answers
-`unsupported:instance`, which the oracle never records), and `coords`
-prints `Font.coordinates`.
-
-*Protocol 3* (since 2026-10-24) adds the shaping options of `shape`
-requests, so cases with a script, a direction, features or a cluster level
-are measured instead of reported unsupported:
-
-[cols="1,3",options="header"]
-|===
-|Flag |Meaning for the driver
-
-|`direction=<d>`
-|`Font.ShapeOptions.direction`: `ltr` is `LeftToRight`, `rtl`
-`RightToLeft`. Vertical directions are answered `unsupported:--direction=ttb`
-(or `btt`) without sending the case.
-
-|`script=<code>`
-|`Font.ShapeOptions.script`, passed through as written (roc-font
-canonicalises ISO 15924 codes as HarfBuzz does).
-
-|`language=<tag>`
-|`Font.ShapeOptions.language`, passed through as written.
-
-|`cluster-level=<n>`
-|`Font.ShapeOptions.clusters`: `0` is `Graphemes`, `1` `Characters`. Levels
-2 and 3 are answered `unsupported:--cluster-level=<n>`.
-
-|`feature=<tag>:<value>:<start>:<end>`
-|one `Font.Feature`, repeatable. `value`, `start` and `end` are decimal;
-`end` is `*` for the end of the text (`Feature.end`'s default), so
-`<tag>:<value>:0:*` is a feature over the whole text. `start` and `end`
-count in the units of the request's clusters (code point indices, or
-UTF-8 byte offsets with `utf8-clusters`), as hb-shape's feature ranges do.
-|===
-
-`_common.driver_features` turns a case's hb-shape feature strings
-(`-liga`, `aalt=2`, `kern[3:5]=0`, `kern[3:]`) into flags exactly as
-`tools/oracle/extract.py` hands them to HarfBuzz: one entry per tag in
-first-seen order, a later global value replacing an earlier one, each
-tag's ranges in order, an open range ending at `*` (HarfBuzz's global
-end). A feature string the oracle refuses is answered
-`unsupported:--features=...`. Tags with `,`, `:` or `*` cannot be carried
-and are refused the same way.
-
-*Guessed script and direction.* The oracle shapes with the script and
-direction HarfBuzz guesses for the text when a case gives none
-(`hb_buffer_guess_segment_properties`), and records them in the record's
-`detail` (`{"direction": "rtl", "script": "Arab"}`; `"None"` for no
-script). For an imported HarfBuzz case (one whose `source` names a
-HarfBuzz version: everything under `harfbuzz/`, `hb-curated/` and
-`hb-pending/`), `conformance.py` passes that `detail` to
-`_common.driver_request`, which sends the guessed `script=` and
-`direction=` where the case has no `script` or `direction`: roc-font does
-not detect scripts (that belongs to the `unicode` package), so following
-HarfBuzz's guess is what makes the comparison fair. Our own cases are sent
-with their own options only, so they test the default path a caller gets.
-
-`_common.driver_request` writes requests and `Case.request` parses
-them. To inspect one response, build the driver through the conformance
-script, then pipe a tab-separated request to the binary.
+Build the driver through the review before sending a request by hand.
 
 [source,sh]
 ----
 python3 scripts/conformance.py inter
-printf 'x\ttests/fonts/Inter-Regular-metrics.ttf\tshape\t41,56\t\n' | .roc-font-tmp/conformance/driver
-# x	[2=0+1273|456=1+1413]
+printf 'x\ttests/fonts/Inter-Regular-metrics.ttf\tshape\t41,56\t\n' | \
+  .roc-font-tmp/conformance/driver
 ----
 
-The driver is a consumer like any other, so it is tested as shipped:
-`conformance.py` runs `roc bundle package/main.roc`, serves the bundle from
-a loopback address (`scripts/flight.py`) and builds the driver with
-`--replace-dep ./package/main.roc <url>`, never from the package's
-sources (under `scripts/check.roc`, from a mirror of the checkout where those
-sources are absent). It rebuilds the binary into
-`.roc-font-tmp/conformance/` (or `$ROC_FONT_TMPDIR/conformance/`) whenever
-a driver source is newer or the bundle differs from the one it was built
-against (recorded beside it in `driver.package`), and sends every runnable
-case in one process.
+The response pairs `x` with `[2=0+1273|456=1+1413]`. Each line has five
+tab-separated fields. The final tab supplies empty flags here.
 
-Measured on 2026-10-24 with protocol 2: building takes about 7 s; the 6117 requests of
-the full local run (our cases, the curated slice and the 6203-case
-HarfBuzz import) take 0.12–0.13 s natively (protocol 3: 6623 requests,
-0.25 s).
+[cols="1,3",options="header"]
+|===
+|Field |Encoding
+|Tag |Opaque id echoed with the result. The review uses the full case id.
+|Font |Path readable by the driver. Requests share a cache by path and face.
+|Kind |The case kind.
+|Items |Comma-separated hexadecimal code points or glyph ids, `all` for every glyph, or empty for requests without items.
+|Flags |Comma-separated flags. Use decimal numbers for their values.
+|===
 
-What the driver does with today's public API, and the limits that follow:
-
-* `shape` and `width` call `Font.shape_scalars` with the request's
-  `ShapeOptions` (the defaults without shaping flags), passing each code
-  point's index (or UTF-8 byte offset with `utf8-clusters`) as its offset,
-  so the run's clusters are what hb-shape prints. Vertical text, cluster
-  levels 2 and 3, `--remove-default-ignorables` on text with
-  default-ignorable characters and font sizes other than the units per em
-  stay `unsupported`.
-* `advances`, `metrics` and `extents` call `Font.advance`, `Font.metrics`
-  and `Font.extents` on the font at the request's location. roc-font's
-  descent is a depth (positive below the baseline); the driver negates it
-  for the notation. The driver records both `Empty` and `Unknown` as
-  `<gid>=empty`.
-* Without `HVAR`, advances keep their base widths. HarfBuzz can derive
-  widths from `gvar` phantom points. The cases in `gvar-advances.jsonc`
-  record this difference for both advance queries and shaped text.
-
-Some nightlies report problems inside the cached basic-cli platform and
-exit non-zero although the binary is built.
-`conformance.py` accepts that, but fails on any problem reported in this
-repository's files.
+The driver accepts `face=`, `instance=`, `weight=`, `width=`,
+`optical-size=` and repeated `axis=tag:value` for locations.
+Shaping flags include `direction=`, `script=`, `language=`, `cluster-level=`,
+`font-size=`, `utf8-clusters`, output controls and repeated
+`feature=tag:value:start:end`. Use `*` for an open end.
+For a malformed request, compare `driver_request` in `scripts/_common.py`
+with `Case.request` in `tools/driver/Case.roc`.
 
 == Oracle records
 
 === Setting up the oracles
 
+Only recording new answers requires the reference tools. Install the
+pinned Python environment and OTS with the first command. Add the
+second for width cases with Node 22 or later and npm.
+
 [source,sh]
 ----
-python3 scripts/record_oracle.py --setup          # HarfBuzz, fontTools, FreeType, OTS
-python3 scripts/record_oracle.py --setup-chrome   # Puppeteer and Chrome (needs Node 22 or later and npm)
+python3 scripts/record_oracle.py --setup
+python3 scripts/record_oracle.py --setup-chrome
 ----
 
-`--setup` creates `tools/oracle/.venv` (with `--without-pip` and an outside
-pip where the system Python lacks `ensurepip`), installs
-`tools/oracle/requirements.txt` with `--require-hashes --only-binary=:all:
---no-deps`, and downloads the pinned `ots-sanitize` build named in
-`tools/oracle/ots.json` into `tools/oracle/.cache/`, checking its SHA-256.
-The extractor always runs as `tools/oracle/.venv/bin/python -I`.
-
-`--setup-chrome` runs `npm ci` in `tools/oracle/chrome/` (Puppeteer pinned
-by `package-lock.json`), which downloads the Chrome build that Puppeteer
-release names into `~/.cache/puppeteer`. `tools/oracle/chrome/pin.json` pins
-the Chrome and Puppeteer versions and the width extractor version, so width
-keys are known without Node installed; `width.mjs` refuses any other Chrome.
-System Node 18 is too old; Node 23 from nvm works.
-
-[cols="1,1,2",options="header"]
-|===
-|Tool |Pinned |Answers
-
-|uharfbuzz (bundles HarfBuzz)
-|0.56.3 (HarfBuzz 14.6.0)
-|`shape`, `coords`, `advances`, `metrics` and `extents` cases
-
-|OTS `ots-sanitize`
-|9.3.0 (Linux x86-64 release build)
-|`read` cases, when installed
-
-|fontTools
-|4.61.1
-|`read` cases when OTS is absent (every table decompiled; a failing
-required table rejects, any other failing table is dropped)
-
-|Chrome through Puppeteer
-|Chrome 156.0.8078.47, Puppeteer 25.16.0
-|`width` cases: span layout width at a font size of the units per em, in
-font units. Canvas `measureText` is not the reference: it shapes word by
-word. A code point the font does not map would fall back to another font,
-so such cases are `unsupported`; a font Chrome's OTS refuses is `error`.
-On a variable font the span sets every axis of the resolved location in
-`font-variation-settings`, with `font-optical-sizing: none` and
-`font-synthesis: none` (otherwise `font-weight: normal` sets `wght` and
-automatic optical sizing sets `opsz` from the font size). A collection
-loads its first face; another `face` is `unsupported`.
-
-|freetype-py
-|2.5.1
-|installed for future glyph-extent and outline cases
-|===
-
-`record_oracle.py` refuses to run when the installed versions differ from the
-pins. Each record names the tools that answered it, so the oracle is part of
-the key. Without `ots-sanitize` the recorder stops rather than silently
-re-recording reading cases with fontTools; pass `--allow-fonttools-read` to
-do that deliberately. Without Node or the pinned Chrome, width cases keep
-their records and are reported as skipped by the recorder.
-
-Chrome refuses `tests/fonts/Inter-Regular-metrics.ttf` (no `name` table), so
-`tests/cases/chrome.jsonc` uses the complete static Inter 4.1 Regular from
-the corpus (`fetch_corpus.py fetch inter-4.1`), which has the same glyph
-ids, advances, cmap, GSUB and GPOS.
+HarfBuzz supplies glyph positions and font facts. OTS decides whether
+a file reads. Chrome measures a span with font synthesis and automatic
+optical sizing disabled for variable fonts. A missing character could
+trigger fallback, so the browser comparison skips that measurement.
 
 === Records and keys
 
-`tests/oracle/records/<case file>.jsonl` holds one JSON object per line,
-sorted by case id, with sorted keys and no insignificant whitespace:
-
-[source,json]
-----
-{"detail":{...},"font":"tests/cases/fixtures/bad-magic.ttf","font_sha256":"8c37…","id":"reading/bad-magic",
- "key":"87a2…","kind":"read","options":["--read-outcome"],
- "provenance":{"backend":"ots-sanitize","extractor":1,"tools":{"ots-sanitize":"9.3.0"}},
- "result":"read:reject","status":"ok","unicodes":""}
-----
-
-`status` is `ok`, `unsupported` (the oracle cannot honour an option or
-input) or `error` (the oracle failed on this case); the review counts both
-non-ok statuses as `unsupported`. `detail` is diagnostic only and never
-compared. Records carry no timestamps or machine paths.
-
-Records of `advances` and `extents` cases also carry `glyphs`, and records
-on a variable font or with location fields carry `location` (see
-"Locations"); other records do not have these fields.
-
-The `key` is a SHA-256 over the canonical JSON of: the font's SHA-256, the
-kind, the hb-shape options (derived from the structured options, so their
-spelling in the file does not matter; they include the face), the code
-points as numbers, the glyph ids (when the kind takes them), the resolved
-location (when there is one), the tools that answer this kind with their
-versions, and the extractor version of the kind (`EXTRACTOR_VERSIONS` in
-`extract.py`: `shape` 2 since `--single-par`, faces and locations, `read`
-1, the font-fact kinds 1; `extractor` 2 in `chrome/pin.json` since variable
-fonts and collections).
-The review recomputes the key from the case, the font and the record's own
-provenance, so a stale record is caught without the oracle installed.
+Each file under `tests/oracle/records/` holds one JSON record per line.
+The key covers font bytes, inputs, options, extractor and tool versions.
+A package change alone should leave the records unchanged.
 
 === Recording
 
 [source,sh]
 ----
-python3 scripts/record_oracle.py                   # record cases whose key changed
-python3 scripts/record_oracle.py reading           # case files matching "reading"
-python3 scripts/record_oracle.py --fill-expected   # also write results into "?" expectations
-python3 scripts/record_oracle.py --check           # fail if a record is missing or stale
-python3 scripts/record_oracle.py --force           # re-record everything
+python3 scripts/record_oracle.py inter
+python3 scripts/record_oracle.py --check inter
+python3 scripts/conformance.py inter --diff
 ----
 
-Records whose key is unchanged are kept; records for cases that no longer
-exist are pruned; a case whose font is missing keeps its old record.
-`--force` must reproduce every file byte for byte (checked on 2026-10-24 for
-every record file, 6706 records including the Chrome width records at
-variable-font locations), and any difference is a reproducibility bug. `--fill-expected` calls
-`_common.fill_expected(path, {case id: result})`, which finds each case by
-its `"id"` text and replaces the first `"expected": "?"` after it, keeping
-comments and layout.
-
-== The review
-
-`scripts/conformance.py` compares the driver's result for each case with its
-record.
-
-=== Gating and scored suites
-
-A case file *gates* unless `tests/scores.json` declares it *scored*: its
-`scored` list holds path prefixes under `tests/cases` (today `harfbuzz/`,
-the full HarfBuzz import, and `hb-pending/`, curated cases a later milestone
-will make pass). A scored *suite* is the prefix's directory plus one more
-path component (`harfbuzz/in-house`, `hb-pending/M4`).
-
-Gating cases:
-
-[cols="1,3",options="header"]
-|===
-|Outcome |Meaning
-
-|agree |the result equals the record
-|known |differs, and `tests/known-failures.json` lists the case
-|FAIL |differs and is not listed
-|STALE |listed but now agrees, listed but no such case exists, or listed but scored
-|MISSING-RECORD |no record, or its key no longer matches the case or font
-|MISSING-FONT |a font inside the repository is missing
-|FONT-CHANGED |the font's SHA-256 differs from the case's `font_sha256`
-|BAD-EXPECTATION |the case's own glyph-id expectation differs from its record
-|unsupported |the driver or the oracle cannot honour an option yet
-|skipped |a corpus font that has not been fetched, or a missing system font
-|===
-
-Scored cases count as agree, differ, unsupported or skipped per suite and
-never need a known-failures entry; MISSING-RECORD, MISSING-FONT,
-FONT-CHANGED and BAD-EXPECTATION fail there too. Each fully selected
-suite is compared with its entry in `tests/scores.json`, a ratchet like the
-allocation baseline (architecture §9.2):
-
-[cols="1,3",options="header"]
-|===
-|Outcome |Meaning
-
-|SCORE-DROP |fewer cases agree than recorded: a regression, fails
-|SCORE-CHANGED |more agree, the same number but a different agreeing set
-(`agree_ids` digest), or other counts moved: fails until `--update-scores`
-locks it in
-|SCORE-NEW |a suite with no recorded score: fails until recorded
-|SUITE-CHANGED |the suite's cases differ from the recorded ones
-(`case_ids` digest), as after importing another HarfBuzz release
-|===
-
-A suite listed in `scores.json` with no case files here (the HarfBuzz import
-is git-ignored) is skipped with a note, never a failure; so is a suite
-whose skipped count differs from the recorded one (corpus not fetched,
-system fonts present) or one only partly selected.
-`python3 scripts/conformance.py --update-scores` records every fully run
-suite and prints what changed; the diff of `tests/scores.json` is the
-review. Recorded on 2026-10-24:
-
-[cols="2,1,1,1,1,1",options="header"]
-|===
-|Suite |Cases |Agree |Differ |Unsupported |Skipped
-
-|harfbuzz/in-house |5174 |82 |4706 |241 |145
-|harfbuzz/aots |276 |0 |0 |276 |0
-|harfbuzz/text-rendering-tests |753 |122 |137 |494 |0
-|hb-pending/M1-next |22 |0 |22 |0 |0
-|hb-pending/M3 |86 |0 |12 |74 |0
-|hb-pending/M4 |64 |0 |17 |47 |0
-|hb-pending/post-0.1 |66 |0 |6 |60 |0
-|===
-
-Upper-case outcomes fail the run; `--strict` makes gating `unsupported`
-fail too. Options: case-file selectors (substrings of paths under
-`tests/cases`), `--diff`, `--verbose`, `--explain`,
-`--rebuild`, `--no-build`, `--update-scores`, and `--json <file>` (every
-case's outcome, expected and actual result, for triage and curation).
-
-=== Known failures
-
-`tests/known-failures.json` lists `{ "id", "reason" }` entries, sorted by
-id. The policy, as in roc-parser:
-
-* Every gating difference is either fixed or listed with a reason a reader
-  can act on: which behaviour differs and why (not implemented yet, with the
-  architecture section; or deliberate, with the justification).
-* A listed case that starts to agree fails the run, so the list cannot rot.
-* Scripts never edit the list. Removing or adding an entry is a reviewed
-  change.
-* An entry names one case. There are no patterns.
-* Scored cases are never listed; promote a case to gating first.
-
-At non-default variation locations, Roc follows HarfBuzz 14.6 when a
-point-attached composite is itself nested after a sibling. The parent
-point is indexed in the accumulated outline. FontTools indexes within
-the enclosing composite, as the `glyf` specification describes, so the
-same input can yield different extents.
-https://github.com/harfbuzz/harfbuzz/blob/14.6.0/src/OT/glyf/Glyph.hh#L449-L458[HarfBuzz point placement]
-https://learn.microsoft.com/en-us/typography/opentype/spec/glyf#composite-glyph-description[OpenType composite glyphs]
+Omit the selector to cover all cases. Use `--force` to check reproducibility
+with identical inputs and pins. Review changes alongside the case file
+before committing.
 
 == Fonts
 
 === Committed fixtures
 
-`static-defaults.jsonc` reads the ten built-in faces in `package/fonts/`.
-The original variable faces are test fixtures in
-`tests/fonts/default-variable/`. Both `default-fonts.jsonc` and
-`corpus-fonts.jsonc` reference these fixtures by path and SHA-256.
-`tests/fonts/` also holds licensed subsets and fonts for individual
-scripts and tables. `tests/cases/fixtures/` holds tiny crafted
-fonts for unhappy paths, all derived from one generated font with one
-defect each. They are under 1 KB each and reproducible:
-
-[source,sh]
-----
-python3 tests/cases/fixtures/generate.py           # rewrite
-python3 tests/cases/fixtures/generate.py --check   # fail if a committed fixture differs
-----
-
-`tests/cases/hb-fonts/<suite>/` holds the HarfBuzz test fonts used by gating
-curated cases (each at most 64 KiB, beside the suite's licence: HarfBuzz's
-`COPYING` for in-house fonts, Apache 2.0 for AOTS and text-rendering-tests);
-see below.
+Use licensed fonts in `tests/fonts/` for reproducible tests. Check
+generated fixtures with `python3 tests/cases/fixtures/generate.py --check`.
+Keep the generator with its inputs and include the licence for a new font.
 
 === The corpus
 
-`tests/corpus.json` pins external fonts:
-
-[source,json]
-----
-{ "id": "inter-4.1", "kind": "archive",
-  "url": "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip",
-  "sha256": "…", "size": 33707794,
-  "members": { "extras/ttf/Inter-Regular.ttf": "…" },
-  "licence": { "url": "https://raw.githubusercontent.com/rsms/inter/v4.1/LICENSE.txt", "sha256": "…" },
-  "tags": ["latin", "glyf", "gsub", "gpos", "chrome"], "verified": true }
-----
-
-`kind` is `file` or `archive` (zip or tar). An archive extracts only its
-`members` when listed (each checked by SHA-256), otherwise everything under
-the `include` prefixes after removing `strip_components` leading
-directories. URLs name a release tag or commit, never a moving branch.
-`verified` is `true` only after the hashes were confirmed by a download.
+Use `tests/corpus.json` to choose extra fonts. The fetched data stays local.
 
 [source,sh]
 ----
 python3 scripts/fetch_corpus.py list
-python3 scripts/fetch_corpus.py fetch [ids…] [--tag malformed]
+python3 scripts/fetch_corpus.py fetch
 python3 scripts/fetch_corpus.py verify
 ----
 
-Downloads go to `tests/corpus/<id>/` (ignored by git) beside
-`LICENCE-<name>`. Any hash mismatch fails the run.
-
-Entries (verified by download on 2026-10-24; sizes are the download, then
-the font used):
-
-[cols="2,3,2,1",options="header"]
-|===
-|Id |What |Size |Licence
-
-|`harfbuzz-14.6.0` |HarfBuzz release: shaping test suites and fuzzing fonts |20.3 MB |MIT-style (HarfBuzz `COPYING`)
-|`fonttools-4.61.1-tests` |fontTools' `Tests/` from the PyPI sdist of the oracle's version (about 230 fonts, incl. `TestTTC.ttc` and `avar` 2 subsets) |3.6 MB |MIT (some fonts: `LICENSE.external`)
-|`hb-in-house-trak` |HarfBuzz's `TRAK.ttf` (AAT `trak`) |2.5 KB |HarfBuzz `COPYING`
-|`hb-in-house-jellee-kern` |Jellee Roman: only a legacy `kern` table (Apple version 1.0, formats 0 and 2), no GPOS; the font of HarfBuzz's `kern-format2.tests` |34 KB |HarfBuzz `COPYING` (font: OFL-1.1)
-|`hb-fuzzing-037322204d9b`, `ots-bad-0014256514b2` |malformed fonts |12 KB, 57 KB |HarfBuzz `COPYING`, OTS BSD-style
-|`inter-variable-4.1` |Inter 4.1 variable |880 KB |OFL-1.1
-|`inter-4.1` |static Inter 4.1 Regular (Chrome width cases) |33.7 MB, 411 KB |OFL-1.1
-|`inter-4.1-ttc` |`Inter.ttc` from the same archive: 36 static faces |33.7 MB, 13.2 MB |OFL-1.1
-|`merriweather-4.009` |Merriweather 4.009 variable |12.9 MB, 4.6 MB |OFL-1.1 (RFN "Merriweather")
-|`fira-code-6.2` |Fira Code 6.2 variable (cmap formats 4 and 12) |2.5 MB, 286 KB |OFL-1.1
-|`noto-sans-2.015`, `noto-serif-2.015` |Noto Sans and Serif Regular, Latin, Greek and Cyrillic (static; cmap 4 and 12) |117 MB, 431 KB; 71 MB, 483 KB |OFL-1.1
-|`noto-sans-arabic-2.013` |Noto Sans Arabic Regular |18.8 MB |OFL-1.1
-|`noto-sans-devanagari-2.007` |Noto Sans Devanagari Regular |18.4 MB, 184 KB |OFL-1.1
-|`noto-emoji-3.002` |Noto Emoji (monochrome, variable `wght` 300-700, cmap format 12 for 1300 code points) |2.0 MB |OFL-1.1
-|`source-sans-3.052` |Source Sans 3 Regular (CFF) |2.4 MB |OFL-1.1
-|===
-
-For the original variable files, see `tests/fonts/default-variable/pins.json`.
-The static faces have separate pins in `tools/default-fonts/pins.json`.
-
 === Importing all of HarfBuzz's shaping tests
+
+After fetching the pinned HarfBuzz source, run the suites locally to
+identify a missing case. Leave the full import out of Git.
 
 [source,sh]
 ----
-python3 scripts/fetch_corpus.py fetch harfbuzz-14.6.0
-python3 scripts/fetch_corpus.py import-hb-tests --suite in-house --suite aots --suite text-rendering-tests
+python3 scripts/fetch_corpus.py import-hb-tests \
+  --suite in-house --suite aots --suite text-rendering-tests
 python3 scripts/record_oracle.py harfbuzz
 python3 scripts/conformance.py harfbuzz --explain
 ----
 
-`import-hb-tests` converts each `.tests` file into
-`tests/cases/harfbuzz/<suite>/<name>.jsonc`. Each case line (as HarfBuzz's
-`run-tests.py` reads it: `font;options;code points;expected`, skipping
-comments, disabled cases and `@` directives) becomes a case object: the
-font path relative to the new file with its `font_sha256`, the code points,
-the hb-shape options parsed into structured fields (anything without a field
-goes to `hb_options`), the expectation when it is written in glyph ids
-(otherwise `"oracle"`), and `source`. The case id is `c` plus 12 hex digits
-of the normalised line's hash, so ids survive lines moving; identical lines
-get `-2`, `-3`. The result is git-ignored and scored. Cases naming macOS
-system fonts are skipped where those fonts are absent.
-
-Measured on 2026-10-24: 6203 cases in 308 files; the oracle recorded 6058
-(35 use options the extractor does not support, such as `--font-ptem`,
-`--shaper=` and `--unicodes-before`, and the space-separated
-`--variations wght=700`; 4 make HarfBuzz fail; 145 name macOS system
-fonts). AOTS's `--single-par` and the collections' `--face-index` are
-supported since extractor `shape` 2; 264 records are on variable fonts and
-carry a resolved location. The
-driver (protocol 2) agreed on 424, 805 were unsupported (an option the driver or the oracle cannot honour yet), and 4829
-differed, 3825 of them because AdobeBlank2 maps everything through cmap
-format 13, which the reader rejects. With protocol 3 (2026-10-24), which
-passes the case's shaping options and HarfBuzz's guessed script and
-direction, AOTS went from 276 unsupported to 203 agreeing (the 71 that
-differ are GPOS lookups other than pair adjustment and cmap glyph ids past
-the glyph count), in-house measured 56 more cases (4091 agree, 870
-differ, 68 unsupported) and text-rendering-tests agree on 232. In-house
-lost 109 agreements that had held only because the script was not passed:
-the Tibetan cases, whose fonts list their substitutions under `DFLT`
-`rlig` as well as under `tibt` `abvs` and `blws`; with the guessed script
-`Tibt`, roc-font's default shaper chooses `tibt` and does not turn on
-`abvs` and `blws`, which HarfBuzz's complex-script shaping does. The
-differing in-house cases are complex scripts (667), GPOS beyond pair
-adjustment (37), variations (9), AAT (4) and other (153, mostly Thai
-`sara-am` and mark attachment through ligature components).
-
 === Curated imports
 
-Our own case files are the authority; HarfBuzz's suites are sources we
-curate from. `tests/cases/curated.jsonc` lists the cases in scope, each with:
-
-[source,json]
-----
-{ "id": "aots-gsub1-1-simple-2", "suite": "aots", "file": "gsub1_1_simple.tests", "line": 2,
-  "case": "354f8418d8c1b4b1", "area": "gsub-1", "milestone": "M3", "gating": false,
-  "needs": ["feature selection", "oracle --single-par"],
-  "reason": "AOTS gsub1 (gsub1_1_simple_f1): the basic case; the test feature selects the lookup" }
-----
-
-`case` is the first 16 hex digits of the SHA-256 of the normalised line
-(fields stripped, whitespace collapsed). The importer uses `line` when the
-hash matches there, otherwise the nearest line with that hash (and asks for
-`line` to be updated); a hash found nowhere fails the import. `milestone` is
-the stage expected to make the case pass (`M1-now` passes
-today, `M1-next` lands with work in progress, `post-0.1` after 0.1.0).
-`fonts` pins every font used by SHA-256 and size; `font_size_cap` (65536)
-bounds committed fonts. The list is JSONC, but `--pin-fonts` rewrites it in
-canonical form keeping only its header comment, so explanations belong in
-`reason`.
+Edit `tests/cases/curated.jsonc`, including the upstream line hash and
+a reason for the case. The importer owns `hb-curated/`, `hb-pending/` and
+`hb-fonts/`. It replaces manual edits there. Use `--pin-fonts` to update
+the font pins and review the changes. Set `gating` to true for a case that
+must agree.
 
 [source,sh]
 ----
-python3 scripts/fetch_corpus.py import-hb-tests --curated              # write the curated files
-python3 scripts/fetch_corpus.py import-hb-tests --curated --check      # fail if they are out of date
-python3 scripts/fetch_corpus.py import-hb-tests --curated --pin-fonts  # pin new fonts, drop unused pins
+python3 scripts/fetch_corpus.py import-hb-tests --curated
+python3 scripts/fetch_corpus.py import-hb-tests --curated --check
 python3 scripts/record_oracle.py hb-curated hb-pending
+python3 scripts/conformance.py hb-curated hb-pending --diff
 ----
-
-Entries with `"gating": true` go to `tests/cases/hb-curated/<suite>.jsonc`
-and must agree like any of our cases; the rest go to
-`tests/cases/hb-pending/<milestone>.jsonc`, scored suites whose agree counts
-ratchet. Gating cases' fonts up to the cap are copied into
-`tests/cases/hb-fonts/<suite>/` with the suite's licence; pending cases and
-larger fonts read the fetched corpus and are skipped without it. The
-importer owns those three directories (it removes anything it did not
-write), changes nothing on a re-run, and refuses to write if any font
-differs from its pin.
-
-To promote a case once its milestone lands: set `"gating": true`, re-import,
-record, and run the review (`SCORE-CHANGED` for the pending suite then asks
-for `--update-scores`). To add one: find it with `conformance.py --json`,
-add an entry, re-import with `--pin-fonts` and record.
-
-The first slice (2026-10-24, 288 cases):
-
-[cols="2,1,1,1,1,1,1",options="header"]
-|===
-|Suite |M1-now (gating) |M1-next |M3 |M4 |post-0.1 |Total
-
-|in-house |17 |12 |12 |17 |4 |62
-|aots |0 |0 |74 |43 |58 |175
-|text-rendering-tests |33 |10 |0 |4 |4 |51
-|Total |50 |22 |86 |64 |66 |288
-|===
-
-* Gating: Latin and DFLT GSUB (contextual, chaining, ligatures), GPOS pair
-  kerning, the `kern` table, cmap format 4 and 12 mapping, CFF and glyf
-  fonts and sfnt versions, direction defaults.
-* M1-next: cmap format 13 (AdobeBlank2, TestCMAP13) and the Macintosh
-  format 0 cmap (TestCMAPMacTurkish), which the reader rejects today.
-* M3: every AOTS GSUB 1, 2, 4, 5, 6 and 7 file and class definitions, and
-  AOTS cmap 0, 4, 6, 10 and 12 (they need user
-  features); legacy `kern` values split
-  into advance and offset (needs offsets in the run); fonts with a GSUB
-  roc-font rejects but HarfBuzz tolerates (lenient reading).
-* M4: lookup flags (all AOTS `lookupflag` files), GSUB 3 and 8, GPOS pair
-  placement, cmap format 14, required features, default features (`dist`,
-  `rand`, automatic fractions), space and hyphen fallbacks and hidden
-  default ignorables.
-* post-0.1: AOTS GPOS 1, 3–9, extension and contextual positioning, mark
-  attachment and mark filtering sets in Arabic.
 
 == Extending the harness
 
-Adding a case:: add an object with an `id` and `"expected": "?"` to a
-`.jsonc` file; run `record_oracle.py --fill-expected <file>`, read the
-result, and commit the case and its record together. If roc-font disagrees
-on purpose, add a known-failures entry with a reason.
+Add new fields to the parser, record key and driver request together.
+Update the extractor and `tools/driver/Case.roc`, test the request and
+result notation, then replay a small case through the bundled package.
+Include a case that would catch an ignored flag.
 
-Adding a case source:: a converter that writes `.jsonc` files under
-`tests/cases/<source>/` in this format, with fonts committed under
-`tests/fonts/` (small, with a licence) or pinned in `tests/corpus.json` and
-named with `font_sha256`. Prefer one re-runnable importer per upstream
-suite, with the upstream version in `source`. Declare it scored in
-`tests/scores.json` until it can gate.
+[#known-environment-issues]
+== Troubleshoot recording
 
-Adding an oracle or case kind:: pin the tool, report its version, add the
-kind to `KNOWN_KINDS` and its selecting option to `hb_options` (via
-`FACT_OPTIONS` for a font fact) in `scripts/_common.py`, give it an
-extractor version in `EXTRACTOR_VERSIONS`, teach `record_oracle.py` which
-oracle answers it, add a result notation that cannot be confused with
-hb-shape output, support it in the driver protocol (`Case.roc`,
-`_common.driver_request`), and document it here. Re-record with `--force` twice and confirm the second run changes
-nothing.
-
-== Known environment issues
-
-* Some nightlies report type problems inside the cached basic-cli
-  platform and exit 1 although the binary builds correctly (nightly-2026-10-23
-  did with basic-cli 0.23.0); `conformance.py` tolerates exactly that.
-* An older local debug compiler (debug-7894793d) panics in its ARC
-  certification pass when building any app that calls `Font.from_bytes`
-  (including the driver). Use the latest nightly.
-* Width cases need Node 22 or later (`width.mjs`); Node 18 fails.
+The pinned OTS build targets Linux x86-64. Without it, use a host with
+that build for comparable read records. `--no-ots` skips its installation.
+`--allow-fonttools-read` explicitly selects a different reference when
+OTS is unavailable. Keep those exploratory results separate.

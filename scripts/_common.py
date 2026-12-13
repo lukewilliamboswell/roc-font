@@ -427,8 +427,8 @@ def check_settings(settings: object) -> list[str]:
 # is Light, so the oracle is always given the resolved location of every
 # axis (resolve_location).
 
-# CSS weights (font-weight) and widths (font-stretch percentages), as
-# docs/variable-fonts.adoc §5.1 maps Font.Weight and Font.Width.
+# CSS weights (font-weight) and widths (font-stretch percentages) for
+# Font.Weight and Font.Width. See docs/variable-fonts.adoc#variation-settings.
 WEIGHTS = {
     "Thin": 100, "ExtraLight": 200, "Light": 300, "Regular": 400, "Medium": 500,
     "SemiBold": 600, "Bold": 700, "ExtraBold": 800, "Black": 900,

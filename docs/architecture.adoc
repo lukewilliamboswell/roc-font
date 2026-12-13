@@ -1,954 +1,254 @@
-= roc-font architecture
+[#roc-font-architecture]
+= Contribute to roc-font
 :toc: left
 :toclevels: 2
-:sectanchors:
 
-This document explains how roc-font reads and shapes text, where the
-library stops and how we check its results. See `AGENTS.md` for contributor
-rules and GitHub issues for open work. When evidence changes a design
-decision, record the reason here in the same commit.
+Use this guide to trace a result from the file to a glyph run.
+To test a change, xref:conformance.adoc#conformance-testing-roc-font[compare reference results],
+xref:fuzzing.adoc#fuzzing-roc-font[exercise unexpected inputs] or
+xref:benchmarks.adoc#benchmarking[measure performance].
 
-Section numbers are stable references. Cite them as "architecture §4.2".
+[#contribute-to-roc-font]
+== Report a problem or make a change
+
+For questions and reproducible bugs, https://github.com/lukewilliamboswell/roc-font/issues[open an issue].
+Include the package and Roc versions, text, font, shaping options and the
+result you expected. Share a font only if its licence allows it.
+For a suspected vulnerability, including a crafted file that causes a crash
+or unbounded work, use the https://github.com/lukewilliamboswell/roc-font/security/advisories/new[private reporting channel].
+
+Follow https://github.com/lukewilliamboswell/roc-font/blob/main/CONTRIBUTING.md[the setup and check instructions]
+before changing the package.
 
 [#purpose]
 == 1 Purpose and boundary
 
-roc-font is a pure-Roc, host-free library that turns *font bytes and text*
-into *font facts and positioned glyphs*. No effects, no file I/O, no system
-font lookup. The same package version, bytes and arguments give the same
-bits on every platform, in apps, packages, `expect`s and WebAssembly.
-
 === 1.1 What is in
 
-* Reading and validating TrueType and OpenType files (`sfnt`, `ttcf`
-  collections), reporting every independent problem.
-* Font facts in font units: metrics, character maps, glyph advances and
-  extents, names, and later outlines.
-* Shaping: Unicode text plus script, language, direction and feature
-  choices in; a run of glyph ids, advances, offsets, clusters and flags
-  out.
-* Three default families, sans, serif and mono, ready to use without
-  supplying bytes (§5.8).
-* Variable fonts: metrics, glyph extents and shaping at any point of a
-  font's axes (§5.7), for caller-supplied variable fonts.
-* Later: subsetting (glyph closure and table rewrite) for PDF embedding.
+A font determines which glyphs represent text, where to place them and
+how far to move the pen. Return these facts in font units so the same run
+can be drawn at different scales without accumulating rounding errors.
 
 === 1.2 What is out, and why
 
-[cols="1,2",options="header"]
-|===
-|Out of scope |Why
-
-|Rasterising, hinting, drawing
-|Hosts own pixels. Every renderer rasterises differently; a pure-Roc
-rasteriser would never match the host that draws.
-
-|Rounding to pixels or points
-|Chrome rounds to 1/64 px, PDF to 1/1000 em, raylib to whole pixels. Font
-units are the only representation every consumer can round its own way
-without losing information.
-
-|Line breaking, wrapping, justification, bidi, script itemisation, grapheme
-segmentation
-|These are Unicode text algorithms, owned by the `unicode` package. roc-font
-consumes their results (runs of one script and direction) and does not
-duplicate their tables. It does embed the character properties shaping
-itself applies, as HarfBuzz does: general category, combining class,
-canonical (de)composition, mirroring and Extended_Pictographic, generated
-from pinned Unicode data (`tools/ucd/`) at the version HarfBuzz uses.
-
-|Font discovery, fallback across fonts, a font library
-|Policy that differs per consumer (Mermaid guesses emoji widths; roc-pdf
-embeds a specific font). The package ships three defaults (§5.8) and no
-more; every other font is the caller's bytes.
-
-|Decompressing WOFF and WOFF2
-|A container concern, not a font concern. Accept decompressed `sfnt` bytes;
-a separate module or package (built on `roc-deflate`, and later Brotli) can
-unwrap WOFF.
-|===
+The caller knows the available fonts, paragraph direction and line width.
+It splits text into runs, selects fallback fonts and chooses line breaks.
+The renderer owns rasterisation, hinting and pixel rounding.
 
 [#consumers]
 == 2 Who it is for
 
-The design is driven by real consumers, in order of commitment:
-
-package-mermaid:: text measurement that agrees with Chrome: cmap, advances,
-glyph extents, ascent and descent, default ligatures and pair kerning. Its
-Mermaid oracle suite must pass unchanged on roc-font.
-roc-pdf:: shaped runs for embedding: Latin kerning and ligatures first,
-then its stricter validation, subsetting, a reverse map from glyphs to text
-(ToUnicode), exact allocation and work counts per case, `U32` glyph ids,
-UTF-8 byte clusters and, optionally, the feature that produced each
-substitution.
-roc-ray and terrocotta:: measurement with kerning from the same bytes the
-host loads, the list of code points a font maps (for a glyph atlas), and
-later glyph-id drawing. Host raster metrics differ slightly from unhinted
-font units, so their parity checks need a tolerance.
-unicode:: not a consumer but the other half of a text engine: it supplies
-segmentation, bidi and script itemisation, and roc-font takes scalars with
-byte offsets so the core does not depend on it.
-Should not use it:: toolkits whose host shapes text itself (roc-gui's GPUI
-host uses `font-kit`, so Roc-side measurement would disagree with what is
-drawn), terminal width (a Unicode question), and fixed bitmap fonts.
-Future:: SVG and HTML generators, charts, static-site tools, Roc GUI
-toolkits that own their text.
-
-A feature is in scope when a consumer needs it or when leaving it out would
-make results disagree with browsers on ordinary text (see §6.2). Everything
-else waits for evidence.
+A text measurer needs the total advance. A renderer also needs glyph ids
+and offsets. An editor needs the link back to the input for selection.
+Keep these paths consistent by deriving widths and clusters from shaping.
+Summing nominal advances alone misses kerning and ligatures.
 
 [#principles]
-== 3 Principles behind the shape
+== 3 Design for repeated use
 
-Each principle below appears again in the sections that apply it.
-
-. *Bytes are hostile; reading is the only failure.* All validation happens
-  once, in reading. A successfully read font is proof that every later query
-  and every shaping call is total. Callers never handle errors after reading.
-  (This is HarfBuzz's "sanitize once, then trust" model, and the reason
-  queries can use unreachable fallbacks safely.)
-. *Prepare once, use many times.* Reading is the expensive, failure-capable
-  step; queries and shaping are cheap and total. Work moves into reading only
-  when it is valid for every later use of that exact font file and a
-  benchmark shows it pays.
-. *Inputs that only select a result belong to the query.* Text, features,
-  script, language and, later, variation coordinates are arguments to
-  queries, never fields of the prepared font. One read font serves every
-  combination.
-. *Font units at the boundary, integers throughout.* Values are what the font
-  stores, as integers. No floating point enters reading or shaping, so no NaN
-  or infinity can escape and results are bit-identical everywhere. Where
-  the reference computes in floating point (variation deltas), roc-font
-  emulates those exact operations with integers (§5.7).
-. *Good defaults, options by record.* The default path needs no OpenType
-  knowledge and matches what a browser does. Every option is a defaulted
-  field of a nominal options record (§5.3), so adding an option never breaks
-  a caller.
-. *Flat, index-aligned, deterministic data.* Hot structures are flat
-  parallel lists and offset tables addressed by index. Output lists are
-  index-aligned with input. No hash iteration order influences a result.
-. *Every claim is measured.* Correctness is checked against reference
-  implementations; performance is checked against baselines that only move
-  in the right direction (§9).
+Read the file once. A successful read must make every later query safe,
+even for empty text, a missing character or a glyph id past the last
+glyph. Test those cases on an accepted font as well as testing rejection
+of malformed bytes.
 
 [#layers]
-== 4 Layers
-
-roc-font is a pipeline of pure phases with explicit inputs and outputs. Each
-phase can be tested, fuzzed and benchmarked on its own.
-
-----
-            bytes + ReadOptions
-                    |
-   +----------------v----------------+
-   | 1. Container   sfnt / ttcf      |  choose a face, table directory
-   | 2. Validate    per table        |  bounds, counts, offsets, cross-table
-   | 3. Index       measured hot     |  flat lookups worth precomputing
-   +----------------+----------------+
-                    | Font  (opaque, total from here on)
-      +-------------+-----------------------+
-      v             v                       v
-   Queries      Shaping plan            Listings (Iter)
-   metrics,     script + language       code points, names,
-   glyph,       + features -> which     scripts and features,
-   advance,     lookups apply           outline commands
-   extents      (ShapePlan, reusable)
-                    |
-                    v  text + ShapePlan
-   +---------------------------------+
-   | 4. Map       scalars -> glyphs  |  cmap, normalisation, ignorables
-   | 5. Substitute  GSUB             |  feature plan, lookup flags
-   | 6. Position    advances, GPOS   |  kern fallback
-   | 7. Finish      clusters, flags  |
-   +----------------+----------------+
-                    v
-                   Run  (flat, index-aligned)
-----
+== 4 Reading a face
 
 === 4.1 Container
 
-Accept `sfnt` (TrueType `0x00010000`, `true`, OpenType `OTTO`) and `ttcf`
-collections, choosing a face by `ReadOptions.face` (default 0).
-Collections are cheap to support and common on real systems, so they are
-not deferred. A collection read reports the face count so callers can
-enumerate faces.
+`Sfnt` selects the zero-based `ReadOptions.face` in a collection and
+checks the directory. A standalone file has face zero. Resolve offsets
+from the origin the format specifies. Collection faces can share tables
+whose offsets are relative to the beginning of the file.
 
-=== 4.2 Validation: check eagerly, keep the bytes
+[#4-2-validation-check-eagerly-keep-the-bytes]
+=== 4.2 Validate before allocating
 
-Reading checks every offset, count and length a later query or shaping step
-will follow, and checks before allocating anything sized by the data.
-After validation, the prepared font keeps *the checked table bytes* (as
-`List.sublist` views, which Roc does not copy) rather than parsing every
-table into new structures.
+Use `Bytes` to read big-endian fields. Prove each count fits the available
+bytes before allocating a list. Check references against their target
+tables. If a prerequisite is missing, skip only the checks that depend on
+it. A missing glyph count prevents checking a glyph id but leaves an
+independent bad offset detectable.
 
-Why: this combines the two mature models. ttf-parser and fontations read
-lazily and in place, which keeps reading cheap and memory small but makes
-every query fallible. HarfBuzz and OTS sanitise first and then trust the
-bytes, which makes queries total. In a pure language with no interior
-mutation we cannot sanitise lazily and cache the result, so we validate
-eagerly and then read in place. Queries use unreachable fallbacks
-(`?? 0`, `?? []`) justified by validation, and each states the invariant
-that makes it unreachable.
+[#4-3-index-precompute-only-what-is-measured]
+=== 4.3 Prepare reusable data
 
-=== 4.3 Index: precompute only what is measured
-
-Some lookups are faster from a prepared index than from the raw table: for
-example a cmap flattened into sorted ranges, or GPOS pair classes. An index
-is built in reading only when (a) it is valid for every query on that font,
-and (b) a native benchmark shows the saving across the expected number of
-queries outweighs its cost in reading time and peak memory. Each index
-records the benchmark that justified it in a comment. The cmap is the
-first such index: a flat sorted range list beat searching the subtable in
-place by 1.2–4x per lookup, measured in instructions.
+`Face` combines the table readers. Keep a checked span into the bytes
+when the query can use it directly. Build an index when repeated queries
+justify its cost. For example, `hmtx` supplies the last long metric's
+advance for all subsequent glyphs. Preparing advances by glyph id keeps
+that rule in one place.
 
 === 4.4 Strict and lenient reading
 
-A table is *required* (`head`, `hhea`, `maxp`, `hmtx`, `cmap`, plus `loca`
-and `glyf`, or `CFF`/`CFF2`) or *optional* (`GSUB`, `GPOS`, `GDEF`, `kern`,
-`OS/2`, `name`, `post`, ...).
+Both modes require `head`, `hhea`, `maxp`, `hmtx` and a usable `cmap`.
+An optional table can still invalidate the file. For example, both modes
+reject malformed GSUB or GPOS extension structures. A damaged MATH table
+can be discarded independently. Lenient reading reports the loss through
+`dropped()` and strict reading rejects the file.
 
-* *Lenient* (the default) accepts exactly what browsers accept, which is
-  what OTS accepts: OTS 9.3.0 is the oracle for every reading case. The
-  font header, character map, glyph substitutions, PostScript and naming
-  tables, and the glyph outlines' instruction lengths and flags are
-  checked exactly as OTS checks them (`ots/src/head.cc`, `cmap.cc`,
-  `layout.cc`, `gsub.cc`, `post.cc`, `name.cc`, `glyf.cc`). In particular a `cmap` format 4, 12 or 13 subtable, or a
-  `GSUB` lookup, naming a glyph at or past `maxp`'s glyph count rejects
-  the font; so does a format 4 subtable whose binary-search fields are not
-  exactly those its segment count gives, a `cmap` with no Unicode or
-  Windows map OTS passes on (a Macintosh-only map), a `DFLT` script
-  without a default language system, a `post` table of version 2.5 or
-  whose version 2.0 glyph count is not `maxp`'s, a `name` table whose
-  storage overlaps its records or that OTS could not write back, and a
-  point flag with its reserved bit set (the cubic flag). Name records OTS
-  discards (unknown platforms, strings outside the table) do not reject
-  the font; a query never chooses them. A broken required table rejects the
-  font, and so does a broken GSUB, GPOS, GDEF, OS/2, `post`, `name` or
-  structurally broken `kern`, because OTS rejects those fonts and a
-  browser would never draw them. OTS drops the variation tables as one
-  unit and an unsorted `kern`; roc-font drops the same, and the font
-  reports what was dropped and why (`Font.dropped`). Deliberate
-  divergences: roc-font does not require `OS/2`, `name`, `post` or
-  outlines to be present, so metrics-only and synthetic fonts read; an
-  `avar` version 2, which OTS keeps, is dropped with the variations
-  because roc-font cannot apply it; and checking `GSUB` is bounded (64
-  steps per byte plus 2^20). Measured over the 1,278-font corpus, no
-  other font is read differently. Fonts whose test data OTS refuses (the
-  AOTS suite's format 4 `cmap` fields, for example) are therefore refused
-  too, by design.
-* *Strict* (`ReadOptions.{ strict: True }`, wanted by roc-pdf) rejects
-  the font for any problem lenient reading would drop a table for. It
-  does not yet check table checksums, directory order, overlapping or
-  duplicate tables or `fsType`; roc-pdf keeps those checks until strict
-  reading gains them. A zero-length table is refused in both
-  modes, as OTS refuses it.
-
-Both modes report every independent problem in one result. A problem
-names the table by its tag and, where it helps, the byte offset in the file
-and what was wrong there, so a caller can act on it. Dropping a table
-is not repair: data is never clamped, references are never redirected, and
-glyph 0 is never substituted for missing data. Either a table is used as the
-font defines it or it is not used at all.
+Follow the table decisions in `Face.roc`. Report independent problems
+together and point a bad offset diagnostic at the field that contains it.
+Record intentional differences from OpenType Sanitizer in
+`tests/known-failures.json`.
 
 === 4.5 Limits
 
-Reading takes limits as defaulted fields of `ReadOptions` (maximum file
-size, faces, glyphs, lookups, composite depth). Defaults admit every font in
-the corpus with room to spare. Exceeding a limit is a reported problem, never
-a crash or a silent truncation.
+`Font.Limits` bounds file bytes, face count, lookups per layout table
+and nesting depth. Test the limit and one past it. A table over the lookup
+limit can be dropped in lenient mode. A depth limit applies during shaping.
 
 [#api]
 == 5 Public API shape
 
 === 5.1 Modules
 
-Only a module's namesake type is visible to importers, and every public
-item appears in `roc docs`. So the public surface is a small number of
-namesake types; everything else lives in modules `package/main.roc` does not
-expose.
-
-[cols="1,3",options="header"]
-|===
-|Module |Role
-
-|`Font` (public)
-|Reading, options, problems, metrics and glyph queries, listings, shaping
-entry points. Most callers import only this.
-
-|`Run` (public, when it earns it)
-|The shaped result and its accessors, if it grows beyond a record type
-alias in `Font`.
-
-|Internal: `Sfnt`, `Table*`, `Layout*`, `Shaper*`, `Subset*`
-|Table readers, the GSUB/GPOS engine, per-script shapers. Named after the
-OpenType specification. Never exposed; never in generated docs. Today:
-`Sfnt` (directory and checked table access), `TableHead`, `TableHhea`,
-`TableMaxp`, `TableHmtx`, `TableOs2`, `TableCmap`, `TableGlyf`, `TableVar`,
-`LayoutGsub`, `LayoutKerning`, `Bytes` (big-endian fields). Each table
-module offers `from_tables`, which returns only the problems it can
-produce (an open tag union), and `Font` composes them.
-
-|Test only: `tests/support/` (FontBuild), `tests/api/`, fuzz targets, fixtures
-|Builders of synthetic fonts and expectations. Never reachable from
-`package/main.roc`, so `roc bundle` leaves them out.
-|===
+Expose public operations through `Font`. Check the generated API reference
+for the names a caller can discover and for accidental exports.
 
 === 5.2 Values and types
 
-* Glyph ids are `U32` (roc-pdf's choice, and wide enough for any `maxp`).
-* Lengths, advances and offsets are `I32` font units; table-native values
-  (`U16`, `I16`) appear only where the caller asks for raw table data.
-* Text is a `Str`. Clusters are UTF-8 byte offsets into it, so callers can
-  slice their own text with them. Callers that already hold scalars with
-  byte offsets (a paragraph layer) use a lower-level entry point that takes
-  them directly.
-* Script and language are given in plain-language standards: ISO 15924
-  script codes and BCP 47 language tags. roc-font maps them to OpenType tags
-  internally (as HarfBuzz does). Raw OpenType tags remain available as an
-  option for experts.
-* Features are named by their four-letter tag with a value, optionally over
-  a byte range of the text: `{ tag: "liga", value: 0 }`, `{ tag: "salt",
-  value: 2, start: 4, end: 9 }`. The default set matches a browser for the
-  script and direction.
+Keep the prepared font opaque. Use explicit outcomes for absent information.
+For example, an empty glyph has no ink, while one with unknown extents may
+still draw. A zero box would lose that distinction.
 
 === 5.3 Options records
 
-Each configurable operation takes a nominal record with defaulted
-fields. A caller can supply just the options it needs. Adding another
-defaulted field keeps those calls valid.
-
-[source,roc]
-----
-font = Font.from_bytes(bytes, Font.ReadOptions.{})?
-run = Font.shape(font, "office -> home", Font.ShapeOptions.{})
-pdf_font = Font.from_bytes(bytes, Font.ReadOptions.{ strict: True })?
-greek = Font.ShapeOptions.{ script: "Grek", language: "el" }
-----
-
-Callers that split text by script pass each run's script and language.
-The `unicode` package owns script detection (§1.2). The default shaping
-options select Latin, left to right, with no language preference.
-`clusters` controls how the shaper merges text positions. The default
-`Graphemes` suits measurement and line breaking.
+Give each option a default on its nominal record. Existing calls such as
+`Font.ReadOptions.{}` must keep their meaning when another field is added.
 
 === 5.4 The shaped run
 
-A `Run` is a structure of flat, index-aligned lists, one entry per output
-glyph:
-
-[source,roc]
-----
-Run : {
-	glyphs : List(U32),
-	advances : List({ x : I32, y : I32 }),
-	offsets : List({ x : I32, y : I32 }),
-	clusters : List(U64),   # UTF-8 byte offset into the input text, never clamped
-	flags : List(U8),       # unsafe-to-break, unsafe-to-concat
-}
-----
-
-Why flat lists: consumers sum advances, slice by cluster and copy glyph ids
-into PDF strings; each wants one column. Parallel lists cost one allocation
-per column instead of one per glyph and stay unique under Roc's ownership
-rules. Flags are returned because they are already computed and line
-breaking needs them to avoid reshaping.
+Keep glyphs, advances, offsets, clusters and flags aligned. A substitution
+can change the length of a run. Test the association between fields even
+when the total width stays the same.
 
 === 5.5 Shaping plans
 
-Choosing which lookups apply for a script, language, direction and feature
-set is independent of the text. `Font.plan(font, options)` returns a
-reusable `ShapePlan`; `Font.shape` builds one internally when not given
-one. Callers that shape many strings with the same settings (every
-consumer) plan once. This is HarfBuzz's `hb_shape_plan`, and it is the
-second level of "prepare once, use many times".
+A plan selects rules for one face, variation location and set of options.
+Rebuild it after moving to a new location because a feature can select
+different substitutions.
 
-GSUB and GPOS feature variations select lookups when the plan is made.
-If the same prepared font moves to another location, a saved plan keeps
-those lookups. Shaping applies their positioning values and the glyph
-advances at the new location. Planning again also selects new lookups.
+[#5-6-listings-and-iter]
+=== 5.6 Listings
 
-A plan must still be cheap, because `shape` and `width` make one per
-call and short labels are where callers notice. Everything a plan needs
-that does not depend on the font or the options (the default feature
-requests, merged; the script, direction and language tag tables) is a
-top-level value, evaluated when the program is compiled; the font's
-language system is read once per table for all requested features
-(`LayoutCommon.find_features`), and each table's lookups are gathered in
-one pass into one flat list. A default plan for Inter costs 9
-allocations and about 32 000 instructions, against 121 and 177 000 in
-0.1.0-rc1 (14 allocations with a language set, against 767, when every
-multi-subtag language rule was re-encoded per call); see the `labels`
-and `plan-labels` benchmarks.
-
-=== 5.6 Listings and `Iter`
-
-Font bytes are not streamed: offsets point anywhere in the file, so the
-whole file must be in memory, and every mature parser takes the full byte
-slice. Shaping does not stream either: GSUB and GPOS look behind and ahead,
-reverse chaining runs backwards, and marks attach to earlier glyphs, so a
-run is produced whole.
-
-`Iter` is used for *listings* where the caller may stop early or where a
-full list would be large and usually discarded: name records, the scripts
-and features a font offers, and outline drawing commands. Each listing reads lazily from the prepared font through
-`Iter.custom`. Where a caller usually wants everything at once (all
-advances), a `List` query is offered instead. Before an `Iter` listing
-lands, a native benchmark compares it with the equivalent `List` query; the
-per-step closure call must not make a common use slower. That rule made
-`code_points` a `List`: filling an atlas lists every code point, which
-cost 22.5 µs through `Iter.custom` against 2.5–3.9 µs for a list allocated
-at its final length (Inter, Noto Sans); `Iter` won only for the first
-handful.
+Return deterministic order. For example, `code_points()` lists mappings
+in increasing code point order independent of the character map encoding.
 
 === 5.7 Variable fonts
 
-Variation coordinates select a result, so they belong to the query
-(principle 3), as in skrifa, not to the prepared font, as in ttf-parser.
-Many queries need them (advances, metrics, extents, shaping), so instead of
-a field on every options record there is one shared options record,
-applied by a cheap derived value:
-
-[source,roc]
-----
-Font.Variation := {
-	weight : Font.Weight ?? Regular,                # Thin … Black, or Weight(U16), CSS 1–1000
-	width : Font.Width ?? Normal,                   # CSS widths (wdth 100)
-	optical_size : Font.OpticalSize ?? FontDefault, # or Size(px) to match a browser
-	axes : List({ tag : Str, value : Dec }) ?? [],  # any other axis, for experts
-}
-
-bold = Font.at(variable_font, Font.Variation.{ weight: Bold })
-----
-
-* Without `at`, queries measure at `Font.Variation.{}`: Regular (wght
-  400), not the font's default instance. That is what a browser draws for
-  `font-weight: normal`. Some variable fonts (including the original
-  Merriweather and Fira Code test fixtures) default to Light. HarfBuzz uses the default instance, so oracle cases
-  always pass explicit variations.
-* Values outside an axis's range are clamped, because the format's
-  normalisation defines exactly that; it is documented, not repair.
-* Optical size defaults to the font's own default: browsers derive it
-  from the font size, which roc-font never sees. Callers who know their
-  size pass `Size(px)`.
-* Static fonts ignore variations.
-
-See xref:variable-fonts.adoc[Variable fonts] for supported axes, metrics,
-kerning, feature variation and outline adjustments. The built-in faces
-are static. Select `Font.serif_bold` to measure Merriweather Bold.
-
-*Arithmetic.* Results are bit-identical with HarfBuzz, because browsers
-draw with HarfBuzz and consumers compare against them. HarfBuzz computes
-variation scalars in single precision (16.16 normalisation, `avar` in
-`float`, a second rounding to 2.14, cached scalars rounded to 2^-30) and
-rounds halves up (`floor(x + 0.5)`). Exact arithmetic with correct
-rounding still disagreed on about 1 advance in 600,000 and on about 1 in
-4,000 fractional coordinates, which shifts every delta at that location.
-So roc-font performs HarfBuzz's operations, in HarfBuzz's order, on
-single-precision bit patterns held in `U32`: integer code, deterministic,
-with no NaN or infinity reachable. Measured: 14.9 million advances across
-the three original variable fixtures at grid and random fractional
-locations, 0 differences. fontTools' instancer takes advances from `gvar` phantom points
-and differs from HarfBuzz on a few glyphs, so it is an oracle only for
-extents.
-
-*Details of the API.* `Font.at` returns a `Font`, so every query keeps its
-signature; it computes only the location state (0.6–3.7 µs), and the
-prepared tables are shared. Named fields apply only when the font has
-that axis; `axes` entries apply last and override them, like CSS
-`font-variation-settings`, with a later entry for the same tag winning.
-Axis values are `Dec` because valid locations are fractional (`wdth` 87.5
-is CSS semi-condensed). Malformed variation data the reference silently
-accepts (an empty delta-set map, out-of-range indices, an axis default
-outside its range) is a reading problem here. A version 2 `avar` or a
-problem elsewhere in the variation data drops the whole variation space
-under lenient reading. Other unreadable `avar` tables are dropped alone,
-with coordinates normalized directly from `fvar`.
-
-Reading
-validates `fvar`, `avar`, `HVAR`, `MVAR`, `gvar`, the `GDEF` item variation
-store and the variation indices in GPOS value records once, independent of
-any location. Without the GPOS deltas, kerning is wrong away from the
-default location (Merriweather has about 215,000 of them).
+Keep checked tables shared between locations. Use the
+xref:variable-fonts.adoc#variable-fonts-in-roc-font[variable font guide]
+to choose coordinates that exercise a changed axis.
 
 === 5.8 Default fonts
 
-The package ships three default families as ten upstream static faces:
-Regular and Bold for Inter, Merriweather and Fira Code, plus genuine Italic
-and Bold Italic for Inter and Merriweather. Files remain byte-for-byte as
-released, with licences and exact provenance pins. Each prepared constant
-has matching bytes; each face is prepared at compile time and independent
-of the others. The complete package remains below 10 MiB uncompressed.
-
-Named constants select styles; no fallback or synthetic style is provided.
-Variable fonts remain supported through caller-provided bytes. Changing
-built-in files changes measurements and glyph ids and is a breaking change.
-See xref:default-fonts.adoc[Default fonts] for coverage, unsupported roles,
-provenance and the migration from the earlier variable defaults.
+Prepare the xref:default-fonts.adoc#the-default-fonts[built-in faces]
+at compile time so a damaged file fails the build. Keep test fixtures out
+of the package import graph.
 
 === 5.9 Reading shaping results
 
-The generated `Font` reference lists the public types and signatures.
-`Graphemes` and `Characters` correspond to HarfBuzz's monotone cluster
-levels 0 and 1. Clusters never decrease in a left-to-right run, and glyphs
-in the same cluster stay adjacent. Use `is_missing` on a glyph's flags to
-decide whether to try another font.
-
-`shape_traced` reports which substitution produced each glyph and the
-feature of the plan step that made it (a contextual rule's substitutions
-are credited to the rule's feature), and whether a budget stopped
-shaping, as `shape_checked` does, so a caller needing both shapes once.
-A lookup several features list is credited to one that is on for the
-glyph: `liga` first, then the other features shaping applies by default,
-then those the options turned on, each group in tag order (so a ligature
-`liga` and `clig` share reads as `liga`, as a PDF writer expects). An
-origin carries no lookup index and no input glyphs: the text a glyph
-stands for is its cluster's. The origin travels in spare bits of the
-glyph record, so untraced shaping allocates nothing more.
-
-`extents` tells three cases apart: a box (`Extents`, named so callers
-can keep one), `Empty` (the glyph draws nothing, its outline has no
-contours, or its id is past the font) and `Unknown` (the font has no
-`glyf` outlines: CFF, CFF2 or bitmaps, which roc-font does not read), so
-a caller knows when to fall back on metrics and advances. `features`
-lists what a `Feature` can change, font-wide; it is a `List` because it
-is small and wanted whole. Run flags stay one `U8` column, as computed,
-read through `is_unsafe_to_break` and `is_missing` (Roc's predicate
-names) rather than bit masks. Text arrives as a `Str`; a caller holding
-UTF-8 bytes makes one with `Str.from_utf8`, or decodes them itself and
-shapes the scalars with their byte offsets through `shape_scalars`, so
-there is no bytes-in variant to keep in step.
-`cluster_ranges` gives each glyph's text as the range from its cluster
-to the next larger cluster of the run (or the text's end), index-aligned
-with the glyphs in either direction and total for any cluster order.
-`describe_problem` words a `Problem` for messages and logs; programs that
-act on a problem match on it.
-
-The public `shape` operation returns clusters and positions.
-`shape_scalars_checked` serves callers that do their own itemisation.
-See xref:scalar-shaping.adoc#shape-a-run-with-paragraph-offsets[shaping a run with paragraph offsets] for
-input validation, cluster ranges and per-glyph tracing.
+Use the missing flag to detect an unmapped character. A font can map a
+character to glyph zero deliberately. Use cluster offsets to recover text
+ranges because several characters can produce one glyph.
 
 [#shaping]
 == 6 Shaping
 
 === 6.1 Stages
 
-Each stage is a pure function over flat lists with a documented growth
-bound:
+Trace a wrong glyph from `Shaper` through character mapping and GSUB
+substitutions. For a correct glyph in the wrong place, check its nominal
+advance, GPOS adjustments, attachment and any legacy kerning. Compare the
+first differing glyph before looking at the total width.
 
-. *Map*: decode the text to scalars with byte offsets; map each to a glyph
-  through the cmap (formats 4, 12, 14 and the rest), with the fallbacks in
-  §6.2. Horizontal Thai preprocesses SARA AM before glyph selection.
-. *Substitute*: apply GSUB lookups chosen by the plan, honouring lookup flags
-  and mark filtering sets from `GDEF`. The Arabic shaper assigns joining
-  masks and orders the stages for contextual forms and required ligatures.
-  The modern Devanagari Hindi shaper identifies syllables and pauses
-  between feature stages to reorder matras and reph. Pauses preserve
-  the substitution budget, lookup origin indices and ligature identity.
-. *Position*: take advances from `hmtx` and `HVAR`; apply GPOS pair
-  adjustments, cursive and mark attachments, with the `kern` table as a kerning
-  fallback.
-. *Finish*: merge clusters at the configured level, compute unsafe-to-break
-  flags, reverse for right-to-left output order.
+[#6-2-behaviour-browsers-have-that-gsub-does-not-express]
+=== 6.2 Unicode and script rules
 
-Complex scripts (Arabic joining, Indic reordering, the Universal Shaping
-Engine, Hangul) are separate shaper modules plugged into the stages and are
-added with a published per-script support matrix.
-
-=== 6.2 Behaviour browsers have that GSUB does not express
-
-These steps change which glyphs draw ordinary text and so its width; without
-them results disagree with Chrome. They are in scope for the default path:
-
-* compose or decompose a character depending on what the cmap maps
-  (`é` absent: `e` plus combining acute, and the reverse);
-* hide default-ignorable characters (ZWJ, ZWNJ, soft hyphen, variation
-  selectors) as zero-width by default. A font substitution can make a
-  mapped default-ignorable character visible to positioning and output.
-* give U+2000–U+200A and other spaces widths derived from the space glyph
-  when the font lacks them;
-* apply variation sequences through cmap format 14;
-* a defined, documented result for characters the font cannot draw.
+Normalisation, mirroring and the treatment of default ignorables can
+change the run even without a substitution rule. Keep generated character
+properties in step with the pins in `tools/ucd/`. Exercise script rules
+with surrounding characters that change a joining or reordering decision.
 
 === 6.3 Budgets
 
-Shaping work is bounded by budgets in `ShapeLimits`, with defaults generous
-enough never to change a result on a legitimate font: output length at most
-`max(64 n, 16384)` glyphs and lookup applications at most
-`max(1024 n, 16384)`, following HarfBuzz, with nested lookup depth bounded
-by `Limits.max_depth` (default 64, walked with an explicit frame stack). Roc is efficient enough that a tight budget buys nothing but
-disagreement with the reference. Exceeding a budget stops substitution where it is: a multiple
-substitution that would outgrow the run is not made, and a contextual rule
-calls no further lookups. The run made so far is then finished as usual:
-total, finite, index-aligned, and still drawing the whole text. A partial
-run is never returned silently: `shape_checked` returns
-`Err(OverBudget({ run, budgets }))`, naming every bound that stopped work
-(`Growth` and `Operations` from `ShapeLimits`, `Depth` from
-`Limits.max_depth`), and `Ok(run)` otherwise; the other shaping calls
-return the same run and say so. The fact is not a field of `Run` (§5.4):
-on every legitimate font the run is complete, so most callers would carry
-the field and ignore it. Recording it costs nothing on the default path,
-because the stop is noted in a word the substitution buffer already
-carries.
+For `n` input scalars the default bounds are `max(16384, 64 * n)`
+glyphs and `max(16384, 1024 * n)` nested substitutions. Share the budget
+across stages. Use an explicit work list for nested calls. When a limit
+prevents a change, `shape_checked` returns the resulting run and the
+budgets reached in `OverBudget`.
 
 [#testing]
 == 7 Verification
 
-Four layers, each with a different job. None replaces another.
+[#7-1-conformance-record-once-replay-cheaply]
+=== 7.1 Conformance
 
-Test what you fly: every layer checks the artifact users import, not the
-source tree. `roc bundle package/main.roc` makes the bundle once per run;
-`scripts/flight.py` serves it from a loopback address, and every consumer
-(the API tests, the conformance driver, fuzz targets, benchmark programs
-and examples) is compiled with `--replace-dep ./package/main.roc <url>`,
-so its `../package/main.roc` dependency resolves to the served bundle,
-fetched and hash-checked as a user's download is. `scripts/check.roc`
-runs those steps in a mirror of the checkout whose `package/main.roc` is
-a sentinel that does not compile, so a step that compiled the sources
-would fail. The only source-level tests are the package's own top-level
-expects, run by `roc test package/main.roc` for internals the public API
-cannot observe; `roc check`, `roc docs` and `roc bundle` of
-`package/main.roc` naturally read the sources because they build the
-artifact. `blueprint run check -- --bundle FILE` can test a candidate asset
-through the same consumer checks. The release workflow also tests the archived examples against the exact
-bundle it publishes with a fresh package cache.
-
-[cols="1,2,2",options="header"]
-|===
-|Layer |Job |Where
-
-|Unit expects
-|Fast, precise checks of one reader or stage on crafted fonts, including
-aggregated problems and degenerate input. Run by `roc test`.
-|`tests/api/` (public API, against the served bundle); the package's own top-level expects only for internals the API cannot observe
-
-|Conformance
-|Agreement with reference implementations on thousands of real cases.
-|`tests/cases/`, `tests/oracle/`, `tools/driver/`, `scripts/conformance.py`
-
-|Fuzzing
-|Contracts on hostile and generated input: totality, determinism, bounded
-growth, index alignment, linear allocation, no leaks.
-|`fuzz/` (roc-star targets, seeds, dictionaries), `scripts/run_fuzz.py`
-
-|Performance
-|Baselines that ratchet, and comparison with mature libraries.
-|`bench/`, `scripts/bench.py`
-|===
-
-=== 7.1 Conformance: record once, replay cheaply
-
-Why this shape: an oracle (HarfBuzz, fontTools, FreeType, OTS, Chrome) is
-slow to install and slow to run; roc-font is fast. So oracle results are
-recorded once and cached, and the expensive part never runs in the normal
-loop.
-
-* *Cases* are data, not code: JSONC files in `tests/cases/*.jsonc`. Each
-  case has a unique id, a reason, a font (with its pinned hash when it
-  comes from the corpus), a kind (`shape`, `read`, and later `width`,
-  `metrics`, ...), the text, structured options and the expected result
-  or "fill from the oracle". Comments and reasons sit beside the data they
-  explain, and a new kind of check is a new field, not a new file format.
-  Unhappy paths (fonts that must be rejected, or must have a table dropped)
-  are `read` cases in the same files. External suites such as HarfBuzz's
-  `.tests` files are import sources only: importing converts them to JSONC
-  and records where each case came from.
-* *No generated Roc.* Cases are never turned into `.roc` expect modules.
-  Unit expects in `tests/api/` (and the package's own top-level expects) are written by hand for one reader
-  or stage; agreement with oracles is the conformance driver's job. One
-  source of truth per case keeps cases cheap to add in bulk and keeps
-  `roc test` fast.
-* *Results* are serialised in `hb-shape` notation with glyph ids and UTF-8
-  clusters (`--no-glyph-names --utf8-clusters`:
-  `[gid=cluster@dx,dy+adv|...]`), so comparison is string equality and a
-  difference reads like HarfBuzz output. HarfBuzz's own expectations use
-  glyph names and code point clusters by default, so the recorded oracle
-  output, not the expected column of an imported file, is the reference.
-* *Records* live in `tests/oracle/records/` as JSON lines. Each record's key
-  is a SHA-256 over every input that can change it: font bytes, case,
-  options, oracle tool versions and the extractor's version. A record is
-  recomputed only when its key changes, and forcing a re-record must
-  reproduce it byte for byte. Records are committed so the driver needs no
-  oracle installed.
-* *The driver* is split at the language boundary. `scripts/conformance.py`
-  parses and normalises the JSONC, then streams a minimal line protocol
-  (one request per line) to the *harness*, one native basic-cli Roc binary
-  in `tools/driver/`. The harness reads each font once per run, answers
-  every request and prints one result line per request; it never parses
-  JSONC or HarfBuzz syntax. Build once, then run thousands of happy and
-  unhappy cases in one process in seconds (6245 cases took about 0.9 s on
-  the seed).
-* *The review* (`scripts/conformance.py`) runs the driver, compares with the
-  records and fails on any difference not listed in
-  `tests/known-failures.json` with a reason, and on any listed case that now
-  agrees (the list is stale). Entries name single cases; patterns are not
-  allowed, so every divergence is a deliberate, reviewed decision. The
-  script never edits the list itself.
-* *Gating and scored suites.* Our own case files gate: every case agrees or
-  is listed. Large imported suites (HarfBuzz's 6000+ cases) cannot gate
-  until the implementation covers them, and listing thousands of failures
-  would hide the signal. They run as *scored* suites: the review reports
-  agree, differ and unsupported counts per suite, and the agree count
-  ratchets like the allocation baseline (it may only rise). A scored suite
-  is promoted to gating once its remaining differences fit in a reviewed
-  known-failures list.
-* *Curated imports.* Our own case files are the authority; external
-  suites are sources we curate from, not trees we vendor. A curation list
-  (`tests/cases/curated.jsonc`) names each imported case by suite, file and
-  line, with the reason it is in scope, and `scripts/fetch_corpus.py
-  import-hb-tests --curated` converts exactly those cases, with their fonts'
-  pinned hashes, into gating JSONC case files. As each milestone lands, the next
-  slice is promoted. Whole suites are never committed: the source tarball
-  is pinned by hash in `tests/corpus.json`, so a full import is
-  reproducible on demand. Generated cases (corpus fonts with written or
-  fuzzed text) supply volume; curated imports supply the hard cases we
-  would not think to write.
-
-Oracles, each pinned by exact version and recorded in every record's
-provenance:
-
-[cols="1,2",options="header"]
-|===
-|Oracle |Decides
-
-|HarfBuzz (`uharfbuzz`)
-|glyphs, advances, offsets, clusters and flags for given settings
-
-|fontTools
-|table parsing, metrics, cmap, names, kern pairs, subsetting round trips
-
-|FreeType (`freetype-py`)
-|glyph extents and, later, outlines
-
-|OTS (`ots-sanitize`, pinned release binary)
-|accept, reject or drop-table for hostile and malformed fonts, the
-reference for §4.4. fontTools is only a weak fallback here: it accepts
-fonts browsers reject (units per em of 0, for example)
-
-|Pinned Chrome (Puppeteer)
-|end-to-end advance widths with browser default features. Measured from
-layout (a `white-space: pre` span) at a font size equal to units per em, so
-one pixel is one font unit and the result is exact to 1/64 unit. Canvas
-`measureText` shapes word by word, so contextual rules across spaces
-differ; it is not the reference. Chrome loads fonts through OTS, so fonts
-OTS rejects (such as a subset without `name`) cannot be measured
-|===
+Add a xref:conformance.adoc#case-format[conformance case] for a result
+that needs an independent numerical reference. Commit the input and
+reviewed record so CI can replay it offline.
 
 === 7.2 Corpus
 
-Fonts come from many sources, each pinned by URL at a release tag (never a
-moving branch) and SHA-256 in `tests/corpus.json`, with its licence fetched
-beside it. `scripts/fetch_corpus.py` downloads into the ignored
-`tests/corpus/` and fails on any hash mismatch. Only small fixtures are
-committed (`tests/fonts/`).
-
-Sources: HarfBuzz's `test/shape/data` (in-house, AOTS and
-text-rendering-tests fonts with expectations), HarfBuzz's
-`test/fuzzing/fonts` and OTS's test fonts (malformed input), fontTools'
-test data, Google Fonts and Noto across scripts and outline formats, a
-variable font, a `kern`-only font, and crafted fixtures for edge cases.
-The same corpus seeds the fuzz targets.
+Use the xref:conformance.adoc#the-corpus[pinned corpus] to find edge
+cases. Reduce a failure to the smallest redistributable witness.
 
 === 7.3 Fuzzing
 
-After a successful read, every query and shaping call must terminate and
-produce finite, index-aligned results. Whole-font targets check this on real
-and mutated bytes. Narrow targets isolate one feature, such as class kerning,
-and vary its size while holding the query fixed. They check allocation
-calls, requested bytes, peak memory growth and leaks separately.
-
-The specification suite tests the decisions that can still go wrong when
-all those properties hold. It checks integer laws with certified proofs,
-explores bounded histories with exact state keys and compares longer runs
-against independent models. The Inter target assembles Latin phrases from
-HarfBuzz checkpoints and adjusts clusters by the preceding UTF-8 byte count.
-
-`scripts/check.roc` runs the smoke checks against the served bundle.
-`scripts/run_fuzz.py` checks the roc-star release URL and records the
-platform digest, compiler and revision in the fuzz reports. Keep a small
-`## fuzz regression:` expect for every failure. See
-xref:fuzzing.adoc[Fuzzing roc-font] for the commands and evidence.
+Use xref:fuzzing.adoc#choose-an-independent-check[generated inputs and models]
+to check invariants across sizes and histories. Give each new reader or
+shaping stage a target that isolates its decisions.
 
 [#performance]
 == 8 Performance by construction
 
-Performance is a design input, not a later pass. The rules in `AGENTS.md`
-("Protect performance by construction") exist because Roc's ownership model
-makes some innocent-looking code quadratic: replacing one inner list of a
-`List(List(a))` can copy the outer list, a list threaded through a
-record-valued `fold` may not stay unique, and `List.sort_with` is quadratic
-on sorted input. The architecture avoids these by construction:
-
-* flat parallel lists and offset tables instead of nested lists, in both the
-  prepared font and the run;
-* output preallocated when its length is known;
-* explicit work lists with bounded depth instead of recursion;
-* order checked linearly instead of sorting, since fonts store arrays
-  sorted;
-* every loop bounded by a count validated against the data.
+Prefer flat pools and scalar spans in hot data. Accessing a record that
+holds several lists can change the reference count of each list on every
+lookup. Check that growing one result leaves the others shared and that
+updating a list does not copy its previous contents.
 
 [#benchmarks]
 == 9 Measuring performance
 
 === 9.1 Protocol
 
-Following roc-parser: every benchmark program, in Roc or another language,
-reads its input, runs the operation N times inside a timed region and prints
-one JSON line (`iterations`, `elapsed_ns`, `successes`, `checksum`). The
-checksum folds over the whole result so no implementation can skip work.
-`scripts/bench.py` calibrates N to a target batch time, discards a warmup
-batch, runs several batches in fresh processes, and reports the median,
-spread, throughput and peak RSS. Peak RSS is taken from GNU `time` around
-each batch process: Linux carries a parent's peak across fork and exec, so
-reading it from the harness's own `wait4` reports the harness, not the
-program (every case read 203 MiB instead of about 1.3 MiB). Inputs (corpus fonts, generated texts at
-three or more increasing sizes, and adversarial fonts) are pinned by hash in
-a manifest so results are comparable across machines and runs.
+Run the xref:benchmarks.adoc#benchmarking[benchmarks] before changing a
+hot path. Separate reading, planning and repeated use so a saving in one
+stage cannot hide a cost moved into another.
 
 === 9.2 Ratchets
 
-For a fixed compiler and input, `bench/baseline.json` records allocation
-and reallocation calls, requested bytes, peak live bytes and leaks. The
-check fails when a figure rises or falls. Review a change in either
-direction and record the new counts explicitly so a later regression
-cannot undo an improvement.
-
-A new case, a changed input hash, or a change in whether a font is accepted
-also fails the check, so the baseline always describes exactly the inputs
-measured.
-
-The full timing run compares each case with reference implementations
-measured on the same machine in the same run. A ratio that worsens beyond
-its recorded tolerance fails the check. The report also gives a geometric
-mean by operation. Record ratios on an idle machine because contention can
-change the relative times.
+Check allocation calls, requested bytes and peak live bytes separately.
+Review and record changes to deterministic counts in the same change.
 
 === 9.3 Comparison implementations
 
-`bench/compare/` holds small programs, following the same protocol, using
-HarfBuzz (C), ttf-parser and rustybuzz (Rust) and, for reading only,
-fontTools (Python). Each pins its library version in its own lock file.
-They answer "how far are we from a mature implementation", per operation:
-reading, cmap lookup, advance query, shaping at each text size. A missing
-toolchain is skipped and named in the report. Each comparator's checksum is
-also compared with roc-font's, which catches disagreements cheaply between
-conformance runs.
-
-The `read` comparison is not like for like: HarfBuzz, ttf-parser and
-rustybuzz parse lazily, often with constant-time bounds checks, while
-roc-font validates everything and builds its indexes up front (§4.2). The
-gap shows what validation costs, and the target is to make it proportional
-to what later queries actually use. Kerning alone has no comparator; it is
-measured for roc-font only.
+Compare elapsed time with a reference measured in the same run. Confirm
+the two implementations did comparable work before interpreting a ratio.
 
 === 9.4 Scaling
 
-Every hot operation is measured at three or more increasing sizes, and
-allocation growth across sizes is checked as well as time: reading linear in
-file size, cmap lookup logarithmic in mappings, shaping linear in text
-length times applicable lookups. Adversarial fonts (huge coverage tables,
-deep contextual nesting, long ligature sets, many lookups) are part of the
-benchmark corpus, not only the fuzz corpus.
+Measure at least three increasing sizes. Include an adversarial case
+such as many unused lookups with a fixed text length to isolate planning
+cost from the cost of walking the text.
 
 [#layout]
 == 10 Repository layout
 
-----
-package/                 the package: public Font, internal modules with their own expects
-  main.roc               exposes only public modules
-fuzz/                    roc-star targets, seeds/, dictionaries/
-tests/
-  fonts/                 small committed fixtures with licences
-  api/                   public API tests: app importing package/main.roc and support/
-  support/               test-only package of byte builders (FontBuild)
-  corpus.json            pinned external fonts (URL, SHA-256, licence)
-  corpus/                fetched fonts (ignored)
-  cases/*.jsonc          conformance cases (data; imports converted to JSONC)
-  oracle/records/        cached oracle results (JSON lines, committed)
-  known-failures.json    deliberate divergences, each with a reason
-tools/
-  driver/                native basic-cli harness (line protocol in, results out)
-  oracle/                pinned oracle extractors and requirements
-bench/
-  roc/                   Roc benchmark programs
-  compare/               HarfBuzz, Rust and Python comparison programs
-  baseline.json          allocation ratchet
-scripts/                 check.roc, examples.roc, flight.py, fetch_corpus.py,
-                         record_oracle.py, conformance.py, run_fuzz.py,
-                         bench.py
-docs/                    this document and contributor chapters
-----
-
-Nothing under `tests/`, `tools/`, `bench/`, `fuzz/`, `examples/` or
-`scripts/` is reachable from `package/main.roc`. Every consumer (the
-public API tests in `tests/api/`, fuzz targets, the driver, benchmark
-programs, examples) names `../package/main.roc` as its dependency so it
-reads naturally and can be built by hand, but the checks always replace
-that dependency with the served `roc bundle` output, exactly what ships
-("test what you fly", §7); the API tests and fuzz targets take the
-builders from the separate test-only package `tests/support/`.
-`roc bundle package/main.roc` is unaffected by either.
-A symlinked or second package root was rejected: the compiler refuses
-symlinks outside a package's source root, and a second root exposing test
-builders would mean testing a package no consumer imports.
-
-`blueprint run check` runs every check in §7 and §9, the consumer
-steps against the served bundle in a mirror without the package's sources;
-`scripts/public_api.json` lists the items `roc docs` may show; the generated
-docs must show exactly its `public` list.
-
-Blueprint locks `roc-stable` for repository scripts. Those scripts use
-the latest Roc nightly on `PATH` for package and consumer checks and
-print its version. Release 0.1.0-rc1 passed on its pinned compiler but
-failed for consumers on the next nightly. CI now checks pull requests
-and runs daily on `main`. The shared compatibility workflow runs the
-latest final release's example archive on each new nightly.
-
-A compiler change can affect formatting or allocation counts (§9).
-Reproduce the change on `main` before updating either. For a release,
-record the nightly in the release notes. If an old published bundle needs
-a different compiler for API comparison, lock it only for that explicit
-boundary. For example, the 0.1.1 to 0.1.2 comparison used the November 7
-nightly for `roc bump --expect 0.1.2`. The candidate still had to pass
-on the latest nightly.
-
-[#references]
-== 11 Lessons taken from mature libraries
-
 [cols="1,3",options="header"]
 |===
-|Library |What roc-font takes
-
-|HarfBuzz
-|Sanitise once then trust; face and font split; shape plans; budgets;
-cluster levels and unsafe-to-break flags; script and language tag mapping;
-its test-suite format and corpus.
-
-|ttf-parser
-|Never panic, never allocate per query, read in place from checked bytes;
-optional tables are absent rather than fatal; iterators for listings.
-
-|rustybuzz, go-text/typesetting
-|A single-language HarfBuzz port is feasible when its tests are generated
-from HarfBuzz's own test files.
-
-|fontations (read-fonts, skrifa)
-|Specification-named internal readers; variation location as a query
-input; differential testing against FreeType.
-
-|swash
-|Reusable shaping state separate from the font.
-
-|allsorts, fontkit
-|Shaping, subsetting and container handling together serve PDF producers;
-the subsetting design to learn from for roc-pdf.
-
-|OTS
-|Which malformed fonts browsers reject or repair by dropping tables; the
-model for lenient reading and the oracle for unhappy paths.
-
-|roc-parser
-|Benchmark protocol, generated corpora pinned by hash, known-failure lists
-that fail when stale, pinned oracles, the fuzz runner.
+|Change |Start here
+|A font table |`package/Table*.roc` or `package/Layout*.roc` and `package/Face.roc`
+|A shaping rule |`package/Shaper*.roc` and the relevant layout module
+|Public behaviour |`package/Font.roc`, `tests/api/` and `examples/`
+|A synthetic fixture |`tests/support/` for shared builders or inline bytes for an internal expect
 |===
+
+[#references]
+== 11 References
+
+Use the https://learn.microsoft.com/en-us/typography/opentype/spec/[OpenType specification]
+for table layouts. For a disagreement in behaviour, compare the same input
+with the xref:conformance.adoc#oracle-records[reference implementation]
+for that operation and document the reason for any deliberate difference.
