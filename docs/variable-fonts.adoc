@@ -1,368 +1,55 @@
 [#variable-fonts-in-roc-font]
-= Variable fonts in roc-font
-:toc: left
-:toclevels: 2
+= Measure a variable font
 
-Use `Font.at` to measure a variable font at a particular weight, width
-or optical size. A combination of axis values is called a location.
-Each location shares the tables that `Font.from_bytes` checked when it
-read the file. For the calling conventions, see <<variation-settings>>.
-
-The measurements in this chapter use the variable fonts in
-`tests/fonts/default-variable/`. The built-in faces are static.
-The comparison used HarfBuzz 14.6.0 (uharfbuzz 0.56.3) and fontTools
-4.61.1 from `tools/oracle/` on 2026-10-24.
-
-[#variation-support]
-== 1 What varies
-
-[cols="1,3",options="header"]
-|===
-|Query |What the font supplies
-
-|Axes and named instances
-|`fvar` defines the axes, ranges and named instances. Version 1 `avar`
-maps normalised axis values. See <<variation-validation>> for the
-handling of version 2.
-
-|Advances and metrics
-|`HVAR` adjusts horizontal advances and `MVAR` adjusts font-wide metrics.
-Without `HVAR`, advances keep their `hmtx` values even if the glyph's
-phantom points move. See `tests/cases/gvar-advances.jsonc` for differences
-from HarfBuzz.
-
-|Shaping
-|`GSUB` and `GPOS` can select different rules at different locations.
-Pair adjustments and mark anchors can use deltas from the `GDEF`
-variation store. Cursive anchors use static coordinates.
-
-|Ink boxes
-|`gvar` moves simple and composite TrueType outlines. `Font.extents`
-measures the boxes at the selected location and returns `Unknown`
-for CFF and CFF2 outlines.
-
-|Mathematical typesetting
-|The `MATH` table can refer to the `GDEF` store for adjustments to
-constants, glyph corrections and corner kerning.
-|===
-
-[#variation-fixtures]
-== 2 Variable test fonts
-
-The table describes the three pinned files in `tests/fonts/default-variable/`.
-Their licences and `pins.json` are in the same directory.
-
-[cols="2,2,2,2",options="header"]
-|===
-|Property |Inter 4.1 |Merriweather 4.009 |Fira Code 6.2
-
-|Bytes |879 708 |4 628 080 |286 320
-|Glyphs, units per em |2937, 2048 |2384, 2000 |2030, 1950
-|Axes (min, default, max) |`opsz` 14-14-32, `wght` 100-400-900
-|`wght` 300-300-900, `wdth` 87-100-112, `opsz` 18-18-144 |`wght` 300-300-700
-|Default instance |Regular |Light |Light
-|Named instances |9 (all at `opsz` 14) |7 |5
-|`avar` |version 1, non-linear `wght` (7 entries) |version 1, non-linear
-`wght` (8 entries), identity `wdth`, `opsz` |version 1, non-linear `wght`
-(6 entries)
-|`HVAR` |explicit map (format 0), 5 regions, 10 data subtables, at most 5
-columns |explicit map (format 0), 11 regions, 26 data subtables, at most 11
-columns |no map (implicit), one data subtable with no regions: advances
-never vary (monospace)
-|`MVAR` tags |`stro strs undo unds xhgt` |`xhgt` |`cpht xhgt`
-|Ascent, descent, line gap vary? |no (no `hasc hdsc hlgp`) |no |no
-|`GDEF` variation store |5 regions, 24 data subtables |11 regions, 152 data
-subtables |1 region, 2 data subtables
-|`GPOS` `VariationIndex` devices |7635 in pair adjustment, 5883 on mark
-anchors |206 899 in pair adjustment, 8014 on mark anchors |none in pair
-adjustment (no kerning), 1983 on mark anchors
-|`FeatureVariations` |none |none |none
-|`LONG_WORDS` data |none |none |none
-|`gvar` |2925 glyphs, 14 605 tuples, 2730 with untouched points (IUP), 1881
-composites |2356 glyphs, 25 507 tuples, 4141 with IUP, 1336 composites
-|1727 glyphs, 1727 tuples, 237 with IUP, 884 composites
-|===
-
-The Merriweather and Fira Code files default to Light. Measuring at
-Regular changes their outlines, so ink boxes at Regular need `gvar`.
-Fira Code keeps the same advances at every location. Inter and
-Merriweather vary both advances and kerning with weight.
-
-[#variation-numerics]
-== 3 Numeric model
-
-=== 3.1 The pipeline
-
-For a location given in design units (user space: `wght` 450, `opsz` 14):
-
-. *Clamp* each value to its axis's `[min, max]` from `fvar` (the format
-  defines this; it is not a repair).
-. *Normalise* to `[-1, 1]`: `(v - default) / (default - min)` below the
-  default, `(v - default) / (max - default)` above it.
-. *Bend* by `avar`: piecewise-linear interpolation in the axis's segment
-  map.
-. *Quantise* to F2Dot14 (`I16`, 1 = 16384).
-. *Region scalar*: per region, the product over axes of each axis's
-  triangle (`start`, `peak`, `end`) evaluated at the coordinate.
-. *Delta*: per item, the sum over the item's columns of region scalar times
-  stored delta.
-. *Apply*: round the delta and add it to the default value.
-
-Steps 1-5 depend only on the location, so they are done once per location
-(`Font.at`). Step 6 is per query.
-
-=== 3.2 HarfBuzz's exact arithmetic
-
-HarfBuzz computes in IEEE 754 single precision (`float`) in a fixed order:
-
-* Design values arrive as `float`. `fvar` Fixed values are converted as
-  `int` to `float` times 2^-16, F2Dot14 as `int` times 2^-14.
-* Normalisation (`hb-ot-var-fvar-table.hh`) is in `float`, scaled by 65536
-  and rounded to an `int` in 16.16.
-* `avar` (`map_coords_16_16`) converts back to `float`, interpolates
-  `before.to + ((after.to - before.to) * (v - before.from)) / (after.from -
-  before.from)` in `float`, scales by 65536, rounds to 16.16, and finally
-  converts to F2Dot14 as `(v + 2) >> 2`. This is double rounding: 16.16
-  first, then 2.14 with halves up.
-* Every `roundf` in HarfBuzz is `#define`d (`hb-algs.hh`) as `floorf(x +
-  .5f)`: halves round *up*, towards positive infinity, and the addition
-  itself rounds in `float`.
-* Region axis scalars are `float` divisions of `int` differences
-  (`VarRegionAxis::evaluate`), multiplied in `float` across axes.
-* The region scalar cache (`hb_scalar_cache_t`) stores each computed scalar
-  as `roundf(v * 2^30)` in an `int` and returns `int * 2^-30`; scalars of
-  2^-7 and above are unchanged, smaller ones lose their bits below 2^-30.
-  The cache lives on the font, so every query but the first sees the
-  quantised value.
-* Deltas are summed in `float` in column order (`delta += scalar * d`, with
-  `d` converted to `float`).
-* `HVAR`: advance = `max(0, advance + roundf(delta))`.
-  `MVAR`: metric = `roundf(value + delta)`, the addition in `float`. For an
-  integer default these agree except where the `float` addition rounds, so
-  `TableVar` keeps each exactly as written (`advance`, `metric`).
-* `GPOS` `VariationIndex` deltas are rounded individually
-  (`em_scalef_x`, which at a scale of units per em is `roundf`) and added to
-  the value record.
-
-=== 3.3 Exact arithmetic is not enough
-
-An exact rational model (Python `Fraction`) with HarfBuzz's rounding rules
-but exact intermediate values was compared with HarfBuzz:
-
-* With round half away from zero (C's `roundf`, the obvious reading of the
-  source) it disagreed on 1349 of 452 298 Inter advances at 154 locations,
-  every one an exact tie such as `-103 / 2 = -51.5` (HarfBuzz gives -51).
-  This is how `hb-algs.hh`'s redefinition of `roundf` was found.
-* With round half up it disagreed on 1 of 607 959 advances at 207
-  locations (`wght` 200, `opsz` 31.99, glyph 257: exact delta
-  -536.50000075, `float` sum -536.5, HarfBuzz 1121, exact 1120).
-* Normalised coordinates disagreed for 11 of 51 201 Inter `wght` values at
-  1/64 steps, 14 of 38 401 for Merriweather and 8 of 25 601 for Fira Code
-  (for example `wght` 525.046875 on Inter: HarfBuzz 3688, exact 3687), all
-  from `float` rounding in the `avar` interpolation followed by the double
-  rounding to F2Dot14. At integer and quarter design values only one
-  disagreement was found (Merriweather `wght` 621.75). A coordinate
-  difference shifts every delta at that location, so it is the more
-  serious one.
-
-So roc-font evaluates HarfBuzz's operations, in HarfBuzz's order, on
-single-precision bit patterns held in `U32`, with integer arithmetic only
-(`TableVar.f32_*`: round to nearest even, subnormals, no infinities or NaN
-reachable). This keeps architecture principle 4's intent (deterministic,
-integer-only, no NaN or infinity can escape: inputs are bounded by the
-formats, so no operation can overflow single precision) while matching the
-oracle bit for bit. The arithmetic was checked against 22 974 vectors from
-Python's correctly rounded `float` (add, subtract, multiply, divide,
-conversions, floor and `roundf`, including subnormals and ties).
-
-The result, on the native build of a scratch app using `TableVar`:
-
-[cols="2,1,1,1",options="header"]
-|===
-|Font, locations |Coordinates differ |Advances compared |Advances differ
-
-|Inter, 121-point grid incl. out-of-range |0 |355 377 |0
-|Inter, 2000 random fractional locations |0 |5 874 000 |0
-|Merriweather (pinned), 1452-point grid |0 |3 461 568 |0
-|Merriweather (pinned), 500 random locations |0 |1 192 000 |0
-|Fira Code (pinned), 11-point grid |0 |22 330 |0
-|Fira Code (pinned), 500 random locations |0 |1 015 000 |0
-|===
-
-`MVAR` x height agreed at every one of those locations, and the three
-cases where exact arithmetic disagrees (above) agree too. The only known
-residual is HarfBuzz's cache: the *first* evaluation of a region after
-`set_variations` is not quantised. `TableVar` models the steady state; a
-difference needs a scalar below 2^-7 and a delta within 2^-16 of a
-rounding tie, and none was seen.
-
-=== 3.4 Where HarfBuzz, fontTools and the specification disagree
-
-[cols="1,2,2",options="header"]
-|===
-|Point |Behaviours |roc-font
-
-|Normalisation and `avar`
-|HarfBuzz: `float`, 16.16, double rounding to 2.14. fontTools
-(`varLib.instancer.normalize`): `double`, one rounding straight to 2.14
-with `otRound`. They can differ by one F2Dot14 unit.
-|HarfBuzz.
-
-|Delta sums
-|HarfBuzz `float`; fontTools `double`; FreeType 16.16 fixed point.
-|HarfBuzz.
-
-|Advances of a static instance
-|fontTools' instancer recomputes `hmtx` from `gvar` phantom points, not
-from `HVAR`. On Inter at `wght` 700, `opsz` 32 it differs from HarfBuzz
-(which uses `HVAR`) on 6 glyphs by one unit, because the font's two sources
-disagree after rounding.
-|`HVAR`, as HarfBuzz and browsers. fontTools static instances are not an
-advance oracle.
-
-|Extreme horizontal advances
-|HarfBuzz 14.6.0 adds the base and rounded delta in single precision.
-A result near or above 2^31 can become negative when converted to its
-signed position type. https://github.com/harfbuzz/harfbuzz/blob/14.6.0/src/hb-ot-hmtx-table.hh#L440[HarfBuzz advance calculation]
-|roc-font adds the rounded delta to the base in integer font units and
-holds individual horizontal advances in the range 0 through `I32.highest`.
-
-|Extreme font-wide metrics
-|A positive `MVAR` sum beyond 2^31 returned `I32.lowest` when queried
-through HarfBuzz 14.6.0.
-|roc-font rounds the varied value in single precision, converts the stored
-descender to depth, and holds the result at the limits of `I32`.
-
-|Region axis with `start < 0 < end` and `peak != 0`, at coordinate 0
-|The specification and fontTools ignore the axis (scalar 1); HarfBuzz
-tests `coord == 0` first and gives 0.
-|The reader rejects this region (`RegionRange`) before evaluating it.
-
-|`DeltaSetIndexMap` with no entries
-|HarfBuzz passes the index through unchanged.
-|Rejected as a problem (`ItemCount`): an empty map has no last entry to
-use.
-
-|Delta-set index outside the store
-|HarfBuzz returns no delta.
-|Rejected when reading (`DeltaIndex`), except `0xFFFF`/`0xFFFF`
-(`NO_VARIATION_INDEX`).
-
-|`fvar` axis with `min > default` or `default > max`
-|HarfBuzz reorders silently (`hb_min`, `hb_max`); fontTools raises.
-|Rejected (`AxisOrder`).
-
-|`HVAR` advance map format 1
-|fontTools 4.61.1 cannot read it (it reads `HVAR` maps in the format 0
-layout only). HarfBuzz and the specification accept it.
-|Accepted; HarfBuzz is the oracle.
-|===
-
-=== 3.5 Positioning and outline arithmetic
-
-Pair positioning rounds each variation delta half up before adding it
-to the stored adjustment. Mathematical typesetting uses unquantised
-single-precision region scalars so that tiny contributions to large
-deltas survive.
-
-For `gvar`, HarfBuzz computes the tuple scalar in double precision,
-converts it to single precision, then moves points and infers untouched
-deltas in single precision. After placing composite components it
-rounds each edge of the bounding box half up. `TableGvar` uses binary64
-bit patterns in `U64` for the scalar and binary32 in `U32` for the
-remaining operations.
+A variable font lets you choose weight, width or optical size from
+one file. Each adjustable property is an axis. A combination of axis
+values is a location.
 
 [#variation-preparation]
-== 4 Prepared representation
+== Read once for several sizes or weights
 
-Reading (`Font.from_bytes`) validates every variation table once,
-independent of any location, and keeps flat, index-addressed data plus the
-checked table bytes (architecture §4.2):
-
-* `fvar`: parallel lists per axis (tag, min, default, max as Fixed 16.16,
-  flags, name id) and per named instance (name ids, a flat
-  instance-by-axis coordinate list).
-* `avar`: one flat list of from/to F2Dot14 pairs with per-axis start
-  offsets (axis count + 1 entries).
-* Each `ItemVariationStore` (`HVAR`, `MVAR`, `GDEF`): the regions as one
-  flat `I16` list (start, peak, end per region and axis), per data subtable
-  its item count, word count, `LONG_WORDS` flag, row start and row size,
-  the region indexes as one flat list with start offsets, and the table's
-  bytes: delta rows are read in place.
-* `DeltaSetIndexMap`: its start, count, entry size and inner bit count over
-  the table bytes, read in place.
-
-A *location state* is what `Font.at` computes: the F2Dot14 coordinates and,
-per store, the region scalars (one `U32` per region). It is small
-and is derived purely from the font and the variation (Inter: 2
-coordinates and 5 scalars each for `HVAR` and `GDEF`; Merriweather: 3
-coordinates and 11 per store). Measured natively
-(scratch app, `--opt=speed`):
-
-[cols="2,1,1,1",options="header"]
-|===
-|Measurement |Inter |Merriweather |Fira Code
-
-|coordinates + `HVAR` scalars (`Font.at` minus `MVAR`/`GDEF`) |0.6-2.0 µs |3.7 µs |0.8 µs
-|advance at the default location (every scalar 0) |9-11 ns |- |3 ns
-|advance at another location |60-63 ns |129 ns |3 ns
-|===
-
-An advance query costs work proportional to its row's column count
-(at most 11 in these fixtures). The times above cover a subset of the
-location work. They exclude the `MVAR` and `GDEF` stores.
-
-[#variation-api]
-== 5 Public API
+Call `Font.from_bytes` once and inspect `font.axes()` for each axis's
+tag, range and default. Use `font.at` to make as many designs as you
+need. They share the tables checked during reading.
 
 [#variation-settings]
-=== 5.1 Select a location
+== Set the axes together
 
-Start with a font read from your own bytes. Check `font.axes()` for
-the available tags, ranges and defaults. Each call to `at` sets a
-complete location. To keep a bold weight while changing optical size,
-supply both fields together.
+For a font with weight and optical size axes, this excerpt measures
+bold caption text. The result is still in font units. Optical size
+changes the design at the intended size, leaving scaling to you.
 
 [source,roc]
 ----
-bold = font.at(Font.Variation.{ weight: Bold })
 caption = font.at(Font.Variation.{ weight: Bold, optical_size: Size(12) })
-custom = font.at(Font.Variation.{ axes: [{ tag: "GRAD", value: 50 }] })
+units = caption.width("Figure 1")
 ----
 
-[cols="1,1,3",options="header"]
+Each call to `at` starts from the settings below. Calling
+`caption.at(Font.Variation.{ optical_size: Size(14) })` therefore
+resets the weight to Regular. Supply both fields to keep Bold.
+
+[cols="1,2,2",options="header"]
 |===
-|Field |Default |Meaning
+|Setting |Default |Example
 
-|`weight` |`Regular`
-|CSS weight on `wght`. The named weights run from `Thin` (100) to
-`Black` (900) in steps of 100. Use `Weight(450)` for an intermediate value.
-
-|`width` |`Normal`
-|Percentage of normal width on `wdth`. In order from `UltraCondensed`
-to `UltraExpanded`, the named widths are 50, 62.5, 75, 87.5, 100,
-112.5, 125, 150 and 200 percent. `Percent` also accepts fractional values.
-
-|`optical_size` |`FontDefault`
-|The font's default `opsz` value. Pass `Size(px)` for a known size in
-CSS pixels.
-
-|`axes` |`[]`
-|Explicit settings in design units. They override the named fields,
-and the last entry for a tag wins. Use a decimal for a fractional
-value such as `wght` 450.5.
+|`weight` (`wght`) |Regular (400) |`Weight(450)` for an intermediate weight
+|`width` (`wdth`) |Normal (100 percent) |`Percent(87.5)` for a narrower face
+|`optical_size` (`opsz`) |The font's default |`Size(12)` for 12 CSS pixels
+|`axes` |No overrides |`[{ tag: "GRAD", value: 50 }]` in the axis's own units
 |===
 
-A new font starts at Regular weight (400), Normal width (100 percent)
-and the font's default optical size. Values clamp to the axis range.
-For example, `Weight(1000)` selects 900 on the Inter fixture. Unknown
-axes and tags whose length differs from four bytes have no effect.
+Explicit axes override the named fields. The last entry for a tag wins.
+Values stop at the axis limits. Unknown tags and tags of any length
+other than four bytes have no effect.
 
-=== 5.2 Named instances and plans
+[#variation-api]
+== Select a named instance or the original design
 
-`font.instances()` lists the designs named by the font. Pass
-`Font.Variation.{ axes: instance.axes }` to `font.at` to select one.
-To measure the font's own default design, take every axis's default.
+`font.instances()` lists the designs the font names. For an entry
+`instance`, use `font.at(Font.Variation.{ axes: instance.axes })`.
+The original design can have a different weight from Regular. To
+select it, use the default of every axis.
 
 [source,roc]
 ----
@@ -370,88 +57,68 @@ defaults = font.axes().map(|axis| { tag: axis.tag, value: axis.default })
 design = font.at(Font.Variation.{ axes: defaults })
 ----
 
-Make a shaping plan after choosing the location. Reusing a plan at
-another location preserves its selected rules while advances and
-positioning values follow the new location.
+[#variation-support]
+== Measure and shape at the same location
 
-When comparing with Chrome, set `font-optical-sizing: none` or pin
-`opsz` with `font-variation-settings`. Automatic sizing at the Inter
-fixture's units per em would request 2048 and clamp to 32.
+Make a new plan with `caption.plan(options)` after choosing a location.
+Use it for both `caption.width_planned(plan, text)` and
+`caption.shape_planned(plan, text)`. An older plan keeps the substitution
+and positioning rules selected at its original location, even when the
+advances and offsets change.
+
+A glyph can grow wider without moving the next glyph. Compare its
+`extents` for the ink box and its `advance` for the pen movement.
+TrueType outlines can vary through `gvar`, but horizontal advances keep
+their stored values unless the font supplies `HVAR`. For CFF and CFF2
+outlines, `extents` returns `Unknown`.
+
+[#variation-numerics]
+== Account for rounding
+
+roc-font rounds the adjustment to each glyph's advance to whole font
+units. Halfway values round towards positive infinity, so an adjustment
+of -1.5 becomes -1. Measure at the requested location. Interpolating
+between two rounded string widths can give a different result.
 
 [#variation-validation]
-== 6 Validation rules and budgets
+== If a setting has no effect
 
-`TableVar` reports the table and byte offset for each problem it
-finds. It can report several bad axes or metric records together.
-A delta-set index map reports the first bad entry.
+Check `font.axes()` first. Static faces, including the
+xref:default-fonts.adoc#built-in-styles[built-in styles], have no axes.
+For a variable face, compare `font.coordinates()` before and after
+`at`. These are normalised coordinates after remapping, with zero at
+the axis default.
 
-[cols="1,4",options="header"]
-|===
-|Structure |Checks
+Check `font.dropped()` for variation problems. A damaged version 1
+axis map (`avar`) leaves the axes usable without remapping. Version 2
+or a problem in other variation data disables variations together.
+A lenient read then uses the stored design values. Use
+`Font.ReadOptions.{ strict: True }` if you need the read to fail instead.
 
-|`fvar`
-|Major version 1, a header of at least 16 bytes and 1 to 64 axes after
-the header. Axis records occupy 20 bytes each, with printable ASCII tags
-and `min <= default <= max`. Instance records occupy `4 × axes + 4`
-bytes, or `4 × axes + 6` with a PostScript name id. Both arrays must fit.
+[#variation-fixtures]
+== Try two optical sizes in Inter
 
-|`avar`
-|Major version 1 with one map per axis. An empty map is the identity.
-Otherwise the map preserves -1, 0 and 1. All values lie in [-1, 1],
-source coordinates increase strictly and targets never decrease.
+Download the repository's
+https://github.com/lukewilliamboswell/roc-font/blob/0.3.0/tests/fonts/default-variable/Inter-Variable.ttf[variable Inter test font].
+After reading that file as `font`, try this excerpt. Both measurements
+use Regular weight.
 
-|`ItemVariationStore`
-|Format 1 with at most 32 767 regions. A nonempty region list must use
-the `fvar` axis count. Each axis has `start <= peak <= end` in [-1, 1].
-A region spanning both signs must peak at zero on that axis. Region
-indexes must be in range, `wordCount <= regionIndexCount` and all
-rows must fit. A null data offset denotes an empty subtable.
-
-|`DeltaSetIndexMap`
-|Format 0 or 1 with at least one entry. Every entry must fit and name a
-row or `NO_VARIATION_INDEX`. An index past the end uses the last entry.
-
-|`HVAR`
-|Major version 1 with a store. Without an advance map the first data
-subtable must have a row for each glyph. The reader checks that the
-side-bearing maps fit even though queries do not use them.
-
-|`MVAR`
-|Major version 1 with records of at least 8 bytes in strictly increasing
-tag order. Each record must fit and name a row or `NO_VARIATION_INDEX`.
-Only an empty record list permits a null store.
-|===
-
-Lenient reading (architecture §4.4) drops all variations together for
-an `avar` declared as version 2, a bad `fvar`, or a problem in `HVAR`,
-`MVAR`, `gvar`, the `GDEF` variation store, or layout variation records.
-Queries then use the font's stored design values. Valid MATH facts
-remain available, and their variation deltas no longer apply, including
-deltas from neutral regions. Independent table problems are still
-reported. A structurally checked `fvar` axis count still supports those
-checks when an invalid axis default prevents normalisation. Other
-unreadable `avar` tables are dropped alone, with
-coordinates normalised directly from `fvar`. `Font.dropped` names the
-problems. Strict reading rejects the font.
-
-Computing region scalars visits each axis of each region once per
-store. The reader bounds both counts against the file before allocating.
+[source,roc]
+----
+small = font.at(Font.Variation.{ optical_size: Size(14) })
+large = font.at(Font.Variation.{ optical_size: Size(32) })
+small_units = small.width("->")
+large_units = large.width("->")
+----
 
 [#variation-checks]
-== 7 Checking variation behaviour
+== Check the result
 
-`tests/api/VariationTests.roc` exercises the public API with small fonts
-from `tests/fonts/variable/`. The fixtures isolate explicit and implicit
-advance maps, fractional locations, named instances, wide deltas and
-composite glyphs. The outline fixture includes two glyphs whose boxes
-distinguish a double-precision tuple scalar from a single-precision one.
-
-`tests/cases/default-fonts.jsonc` checks the three variable fixtures at
-several locations. `tests/cases/static-defaults.jsonc` checks the shipped
-faces. With no location settings, the driver selects Regular before comparing
-with HarfBuzz, which otherwise uses the design default.
-See <<conformance-testing-roc-font>> for the case format and oracle records.
-
-The `font-var`, `font-gvar` and `font-layout-var` targets exercise
-variation tables, outlines and layout rules respectively. See
-<<fuzzing-roc-font>> for the generated inputs and allocation checks.
+Expect 1954 font units at size 14 and 1890 at size 32. Both runs form
+one arrow glyph. If the widths are identical, check the `opsz` entry in
+`small.coordinates()` and `large.coordinates()`. It should move from
+0 to 16384. The
+https://github.com/lukewilliamboswell/roc-font/blob/0.3.0/tests/cases/default-fonts.jsonc[recorded cases]
+include both sizes. See
+xref:conformance.adoc#conformance-testing-roc-font[conformance testing]
+to compare more strings and locations.

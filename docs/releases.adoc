@@ -1,26 +1,48 @@
 [#release-notes]
-= Release notes
+= Install or upgrade roc-font
 
-Each release has its notes in `docs/releases/`, newest first.
+Use the https://github.com/lukewilliamboswell/roc-font/releases/latest[latest final release]
+for a new project. Each https://github.com/lukewilliamboswell/roc-font/releases[release page]
+lists its changes and the compiler used to test it. The manual on GitHub
+Pages follows `main`. For an exact match, use the PDF or documentation
+ZIP from the same release as your package.
 
-include::releases/0.3.0.adoc[leveloffset=+1]
+[#use-this-release]
+== Add the package
 
-include::releases/0.2.2.adoc[leveloffset=+1]
+Copy the complete `font` dependency from the release into your app
+header and add `import font.Font`. The URL ends in `.tar.zst`.
+The examples ZIP contains runnable apps with that dependency already
+set. Run them from the extracted directory containing `spec.json`.
 
-include::releases/0.2.1.adoc[leveloffset=+1]
+== Verify the download
 
-include::releases/0.2.0.adoc[leveloffset=+1]
+With an authenticated GitHub CLI, run these commands in an empty
+directory. This example checks the 0.3.0 bundle. Substitute the tag you
+chose to check another release.
 
-include::releases/0.1.2.adoc[leveloffset=+1]
+[source,sh]
+----
+repo=lukewilliamboswell/roc-font
+gh release download 0.3.0 --repo "$repo" --pattern '*.tar.zst'
+gh attestation verify ./*.tar.zst --repo "$repo" \
+  --signer-workflow "$repo/.github/workflows/release.yml"
+----
 
-include::releases/0.1.1.adoc[leveloffset=+1]
+A successful check ties the downloaded bytes to the repository's release
+workflow. If verification fails, check the tag, asset and repository before
+using the file. Report a suspected problem with a release asset
+https://github.com/lukewilliamboswell/roc-font/blob/main/SECURITY.md[privately].
 
-include::releases/0.1.0.adoc[leveloffset=+1]
+== Upgrade an existing project
 
-include::releases/0.1.0-rc4.adoc[leveloffset=+1]
+Read the changes between your version and the target release. Replace
+the entire dependency URL, including the bundle filename. Run your tests
+on the fonts and text you ship. If a result changes, compare the glyphs,
+advances and clusters with the same face and shaping options.
 
-include::releases/0.1.0-rc3.adoc[leveloffset=+1]
+== Redistribute the package or fonts
 
-include::releases/0.1.0-rc2.adoc[leveloffset=+1]
-
-include::releases/0.1.0-rc1.adoc[leveloffset=+1]
+See the https://github.com/lukewilliamboswell/roc-font/blob/main/LICENSE[package licence]
+and https://github.com/lukewilliamboswell/roc-font/blob/main/THIRD_PARTY_LICENSES.md[third-party notices].
+Keep the matching family licence with any built-in font file you distribute.

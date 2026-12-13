@@ -215,8 +215,8 @@ def open_font(font_path: str, face_index: int, location: dict | None):
 def steady(location: dict | None, compute):
     """compute() once, or at a non-default location twice, returning the
     second answer. HarfBuzz quantises a region's scalar in a cache on the
-    font from its second evaluation on (docs/variable-fonts.adoc §3.3);
-    roc-font models that steady state."""
+    font from its second evaluation on (docs/conformance.adoc#locations).
+    The package models that steady state."""
     if location is not None and location.get("axes") and not location.get("default"):
         compute()
     return compute()

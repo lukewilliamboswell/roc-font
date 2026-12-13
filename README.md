@@ -6,9 +6,9 @@ chooses fonts, wraps lines and draws the glyphs.
 
 ## Measure text
 
-Use the latest Roc nightly. Copy the program below into
-`measure.roc`, replace `{package-url}` with the bundle URL from the
-[release notes](https://github.com/lukewilliamboswell/roc-font/releases)
+Install [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0) and copy
+the program below into `measure.roc`. Replace `{package-url}` with the bundle URL from the
+[release notes](https://github.com/lukewilliamboswell/roc-font/releases/latest)
 and run `roc measure.roc`. It measures text in Inter Regular at 16 px.
 
 ```roc
@@ -41,49 +41,15 @@ main! = |_args| {
 which is 94.6171875 px at 16 px.
 ```
 
-Use `Font.shape` when you need each glyph's id, advance and offset.
-A glyph's cluster points back into your text by UTF-8 byte offset. In
-[the shaping example](examples/shape.roc), each “fi” in “Office fit”
-becomes one glyph covering two bytes.
+## Using roc-font
 
-To [read your own font](examples/font-file.roc), load its bytes once with
-your platform and call `Font.from_bytes(bytes, Font.ReadOptions.{})`.
-On success, reuse the font for as many strings as you need. Check
-`font.dropped()` for optional data the reader skipped. On failure, use
-`Font.describe_problem` to explain each problem.
+The [manual](https://lukewilliamboswell.github.io/roc-font/) covers
+choosing a font, shaping runs by script and reading glyph positions.
+See the [API reference](https://lukewilliamboswell.github.io/roc-font/api/index.html)
+for available operations. The API may change before 1.0.
 
-## Status
-
-The default shaping pipeline covers Latin, Greek and Cyrillic. Hebrew,
-[modern horizontal Arabic](docs/arabic.adoc) and
-[horizontal Thai](docs/thai.adoc) have script-specific shaping.
-[Modern Devanagari Hindi](docs/indic-dev2.adoc) uses OpenType dev2
-features for syllable reordering and conjuncts.
-Horizontal positioning supports pair adjustment, cursive attachment and
-mark attachment to bases, ligatures and other marks. Use `Font.at` to select a weight,
-width or optical size along the axes of a variable font. The API may still
-change before 1.0.
-
-For mathematical typesetting, roc-font reads layout constants, glyph
-corrections, corner kerning and stretch recipes from the font's OpenType
-MATH table. See [the math example](examples/math.roc).
-
-Each release includes the manual and API reference and names the Roc
-nightly used for testing. The [manual](docs/index.adoc) describes the
-[examples](examples/) and how we check results against HarfBuzz, OTS and
-Chrome.
-
-## Built-in fonts
-
-| Family | Regular | Bold | Italic | Bold Italic |
-| --- | --- | --- | --- | --- |
-| Inter 4.1 | `Font.sans` | `Font.sans_bold` | `Font.sans_italic` | `Font.sans_bold_italic` |
-| Merriweather 4.009 | `Font.serif` | `Font.serif_bold` | `Font.serif_italic` | `Font.serif_bold_italic` |
-| Fira Code 6.2 | `Font.mono` | `Font.mono_bold` | Unavailable | Unavailable |
-
-Each style is a separate static font. [Choose the style by name](examples/weights.roc)
-and append `_bytes` for the exact file you measured, such as
-`Font.sans_bold_bytes`. The compiler leaves unused faces out of your binary.
+[Verify a release or upgrade](https://lukewilliamboswell.github.io/roc-font/releases.html)
+using the package, examples and documentation for the same version.
 
 ## Contributing
 

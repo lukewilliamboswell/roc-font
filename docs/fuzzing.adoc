@@ -22,12 +22,10 @@ python3 scripts/run_fuzz.py smoke font-cmap font-var
 python3 scripts/run_fuzz.py campaign font-cmap --seconds=600
 ----
 
-`blueprint run check` includes both the specification suite and all 15
-reader, shaping and variation targets. A local smoke run starts with a
-fresh corpus and seed 1. It requests 4,000 runs per target, or 1,500 for
-`font-gvar`, `font-layout-var` and `font-ots`. CI requests 200 each.
-Use `--runs` to change the count. A campaign keeps interesting inputs
-between runs. The `nightly` command gives each target 1,800 seconds.
+Use `smoke` for a fresh corpus and a repeatable seed. Pass `--runs` to
+change the count. A campaign keeps interesting inputs between runs.
+`blueprint run check` runs the specification suite and all registered
+targets.
 
 == Choose an independent check
 
@@ -50,8 +48,7 @@ Then call the public API on the resulting bytes.
 Change the decision in a scratch worktree and run the check against a
 bundle built there. If the test still passes, look for a witness that
 distinguishes the two decisions. If another check already catches the
-mistake, keep the smaller witness. See also the
-https://github.com/lukewilliamboswell/roc-pdf/blob/75a9b4880838dd7cab7a4a55d4a655bc890b8a74/docs/testing.adoc[roc-pdf guide to correctness oracles].
+mistake, keep the smaller witness.
 
 === Specification suite
 
@@ -59,7 +56,7 @@ https://github.com/lukewilliamboswell/roc-pdf/blob/75a9b4880838dd7cab7a4a55d4a65
 `blueprint run spec-smoke` builds the same app with
 `roc build --fuzz --opt=speed` and runs three kinds of check.
 
-* *Solve* checks 24 integer laws covering horizontal metrics, MATH kern
+* *Solve* checks integer laws covering horizontal metrics, MATH kern
   rows and device packing, cmap formats 4 and 10, UTF-16 and all 16
   variation index splits. The runner requires certified claims and rejects
   disabled, vacuous or incomplete proofs.
@@ -74,37 +71,22 @@ https://github.com/lukewilliamboswell/roc-pdf/blob/75a9b4880838dd7cab7a4a55d4a65
   example. The runner checks the first witness in the native report.
 
 `inter-phrases` combines up to 64 space-separated words from seven
-HarfBuzz 14.6.0 checkpoints. Kerning, arrows and two encodings of é
+HarfBuzz checkpoints. Kerning, arrows and two encodings of é
 exercise glyphs, byte clusters, advances, offsets and flags. Before adding
 a word, check each ordered pair with HarfBuzz on the same Inter fixture.
 A word that changes its neighbour's shaping needs a separate checkpoint.
 
 == Reader, shaping and variation targets
 
-The three apps in `fuzz/*_suite.roc` register modules from `fuzz/src/`
-with `Star.suite`. The runner builds each selected app once and checks
-its inventory. Use `python3 scripts/run_fuzz.py list` for the input limits,
-dictionaries and seed paths.
+Use `python3 scripts/run_fuzz.py list` to choose a target and see its
+input limits, dictionaries and seed paths. The suites in `fuzz/*_suite.roc`
+register targets from `fuzz/src/` with `Star.suite`.
 
-[cols="1,3",options="header"]
-|===
-|Target |What would fail
-|`font-read` |An empty rejection, inconsistent read modes, invalid metrics or an unusable accepted font.
-|`font-cmap` |A mapping or listing disagrees with the generated format 0, 4, 6, 10, 12 or 13 table.
-|`font-coverage` |A coverage or class lookup selects the wrong substitution or kerns the original glyph.
-|`font-mark-read` |Strict reading rejects valid anchors or a bad offset, count or class escapes diagnosis.
-|`font-ots` |Patching one table produces an unrelated diagnostic or leaves a broken query.
-|`font-shape` |A cluster splits a UTF-8 sequence, a run exceeds its budget or checked and traced results disagree.
-|`font-scalars` |An invalid scalar or offset hides the first error, or repeated or wide offsets lose their ranges.
-|`font-indic` |Reordering loses a cluster or a shaping stage gets a fresh budget.
-|`font-gsub` |A lookup changes an unrelated glyph or produces the wrong substitution or origin.
-|`font-gpos` |Pair or legacy kerning changes the wrong advance, even when the total width agrees.
-|`font-marks` |A mark attaches to the wrong base, ligature component or mark.
-|`font-var` |Axis mapping, advance deltas or metric deltas disagree with the recipe.
-|`font-gvar` |A simple or composite outline has the wrong bounds at a fractional location.
-|`font-layout-var` |A feature variation or positioning delta disagrees with the model or the prepared plan.
-|`font-math` |A missing, damaged or varied MATH table yields the wrong constants, corrections, kerns or constructions.
-|===
+Start with the narrowest observable failure. For example, `font-gpos`
+checks which glyph's advance changes, even when the total width agrees.
+`font-layout-var` compares positioning at a variable location with both
+the model and the prepared plan. Use `font-shape` to check the resulting
+clusters and budgets across the pipeline.
 
 Measure the operation separately from building the input. Use
 `Star.measure!` on at least two sizes and check allocation calls, requested
@@ -148,13 +130,13 @@ the platform alongside the commit and compiler.
 
 Replay the input in a fresh process with the same compiler, target and
 generator. For a spec failure use the command printed by the runner.
-For a reader failure, for example, run the following commands.
+For a reader failure, set `input` to the saved file and run these commands.
 
 [source,sh]
 ----
-python3 scripts/run_fuzz.py show font-read <input>
-python3 scripts/run_fuzz.py replay font-read <input>
-python3 scripts/run_fuzz.py minimize font-read <input> .roc-font-tmp/fuzz/minimized/<name>
+python3 scripts/run_fuzz.py show font-read "$input"
+python3 scripts/run_fuzz.py replay font-read "$input"
+python3 scripts/run_fuzz.py minimize font-read "$input" .roc-font-tmp/fuzz/minimized/reader
 ----
 
 Reduce the witness to a small font built with `FontBuild` or literal
@@ -166,7 +148,7 @@ and use inline bytes. Package modules must never import test fixtures.
 ----
 ## fuzz regression: font-read. The table records point past the end.
 expect
-	match Font.from_bytes(FontBuild.sample.take_first(64)) {
+	match Font.from_bytes(FontBuild.sample.take_first(64), Font.ReadOptions.{}) {
 		Err(problems) => problems.len() > 0
 		Ok(_) => False
 	}
