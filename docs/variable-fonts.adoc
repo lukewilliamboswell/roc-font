@@ -1,9 +1,16 @@
 [#variable-fonts-in-roc-font]
 = Measure a variable font
 
-Read your font once with `Font.from_bytes`. Use `font.axes()` to see
-which properties you can change. Each axis has a tag, a minimum, a
-default and a maximum. A combination of values is a location.
+A variable font lets you choose weight, width or optical size from
+one file. Each adjustable property is an axis. A combination of axis
+values is a location.
+
+[#variation-preparation]
+== Read once for several sizes or weights
+
+Call `Font.from_bytes` once and inspect `font.axes()` for each axis's
+tag, range and default. Use `font.at` to make as many designs as you
+need. They share the tables checked during reading.
 
 [#variation-settings]
 == Set the axes together
@@ -65,6 +72,14 @@ TrueType outlines can vary through `gvar`, but horizontal advances keep
 their stored values unless the font supplies `HVAR`. For CFF and CFF2
 outlines, `extents` returns `Unknown`.
 
+[#variation-numerics]
+== Account for rounding
+
+roc-font rounds the adjustment to each glyph's advance to whole font
+units. Halfway values round towards positive infinity, so an adjustment
+of -1.5 becomes -1. Measure at the requested location. Interpolating
+between two rounded string widths can give a different result.
+
 [#variation-validation]
 == If a setting has no effect
 
@@ -79,3 +94,31 @@ axis map (`avar`) leaves the axes usable without remapping. Version 2
 or a problem in other variation data disables variations together.
 A lenient read then uses the stored design values. Use
 `Font.ReadOptions.{ strict: True }` if you need the read to fail instead.
+
+[#variation-fixtures]
+== Try two optical sizes in Inter
+
+Download the repository's
+https://github.com/lukewilliamboswell/roc-font/blob/0.3.0/tests/fonts/default-variable/Inter-Variable.ttf[variable Inter test font].
+After reading that file as `font`, try this excerpt. Both measurements
+use Regular weight.
+
+[source,roc]
+----
+small = font.at(Font.Variation.{ optical_size: Size(14) })
+large = font.at(Font.Variation.{ optical_size: Size(32) })
+small_units = small.width("->")
+large_units = large.width("->")
+----
+
+[#variation-checks]
+== Check the result
+
+Expect 1954 font units at size 14 and 1890 at size 32. Both runs form
+one arrow glyph. If the widths are identical, check the `opsz` entry in
+`small.coordinates()` and `large.coordinates()`. It should move from
+0 to 16384. The
+https://github.com/lukewilliamboswell/roc-font/blob/0.3.0/tests/cases/default-fonts.jsonc[recorded cases]
+include both sizes. See
+xref:conformance.adoc#conformance-testing-roc-font[conformance testing]
+to compare more strings and locations.

@@ -170,14 +170,15 @@ include::cursive-positioning.adoc[leveloffset=+1]
 
 include::mark-attachment.adoc[leveloffset=+1]
 
+include::releases.adoc[leveloffset=+1]
+
 [#contribute-to-roc-font]
 == Contribute to roc-font
 
 Start with <<roc-font-architecture,architecture and reporting problems>>.
 To check a change, <<conformance-testing-roc-font,compare reference results>>,
 <<fuzzing-roc-font,exercise unexpected inputs>> or
-<<benchmarking,measure performance>>. See <<release-notes,releases and upgrades>>
-for published packages.
+<<benchmarking,measure performance>>.
 
 include::architecture.adoc[leveloffset=+1]
 
@@ -186,5 +187,3 @@ include::conformance.adoc[leveloffset=+1]
 include::fuzzing.adoc[leveloffset=+1]
 
 include::benchmarks.adoc[leveloffset=+1]
-
-include::releases.adoc[leveloffset=+1]

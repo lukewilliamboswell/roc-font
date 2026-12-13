@@ -26,8 +26,13 @@ break even when the size stays the same.
 |Upright styles only
 |===
 
-Each face is a static TrueType font, ready to use. Calling `at` leaves
-it unchanged. For an intermediate weight, supply a
+[#switching-to-static-faces]
+== Switch to a static face
+
+Select `Font.sans_bold` for Inter Bold. Calling `at` on `Font.sans`
+leaves it at Regular. When replacing a variable font with a static
+face, reshape the text. Glyph ids and widths can differ even at the
+same weight. For an intermediate weight, supply a
 xref:variable-fonts.adoc#variation-settings[variable font].
 
 [#built-in-coverage]
@@ -49,9 +54,17 @@ needs_fallback = run.flags.any(Font.is_missing)
 ----
 
 Find each flagged glyph's input with
-`Font.cluster_ranges(run, text.count_utf8_bytes())`. A glyph id of zero alone is ambiguous because a
-font can select it deliberately. Your application decides whether to
+`Font.cluster_ranges(run, text.count_utf8_bytes())`. A font can select
+glyph zero deliberately. Use the missing flag when deciding whether to
 reshape the affected text with another font.
+
+[#built-in-build-cost]
+== Keep unused faces out of your binary
+
+Roc prepares the built-in faces at compile time. Reference only the
+styles you use so the compiler can omit the others. For measurement
+alone, use `Font.sans` directly. Reading `Font.sans_bytes` again at
+runtime repeats work the compiler has already done.
 
 [#built-in-provenance]
 == Embed the matching file

@@ -13,9 +13,9 @@ Use the same coordinates for feature ranges.
 
 == Pass the end of the run
 
-Suppose three Hebrew letters follow the ASCII prefix `abc ` and precede
-` tail`. The letters occupy bytes `4 ..< 10`. This excerpt assumes a
-Hebrew font and a function that propagates shaping errors.
+Suppose a paragraph starts with `abc` and a space, a four-byte prefix.
+The next three Hebrew letters occupy bytes `4 ..< 10`. This excerpt
+assumes a Hebrew font and a function that propagates shaping errors.
 
 [source,roc]
 ----
