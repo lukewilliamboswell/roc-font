@@ -28,7 +28,13 @@ Location : [Default, Half, Peak]
 
 Action : [At(Location), Replan, Reuse]
 
-World : { live : Location, planned : Location, font : Font, plan : Font.ShapePlan }
+# The choices determine the prepared data. Compare the observed coordinates
+# too, so a stale location on a return path is a key collision.
+World := { live : Location, planned : Location, font : Font, plan : Font.ShapePlan }.{
+	is_eq : World, World -> Bool
+	is_eq = |left, right| left.live == right.live and left.planned == right.planned
+		and Font.coordinates(left.font) == Font.coordinates(right.font)
+}
 
 move : Font, Location -> Font
 move = |font, location| {
@@ -92,7 +98,7 @@ machine : {} -> Model.Machine(World, Action)
 machine = |_| {
 	font = Font.from_bytes(fixture, Font.ReadOptions.{ strict: True }) ?? crash "plan location fixture was rejected"
 	{
-		init: { live: Default, planned: Default, font, plan: Font.plan(font, Font.ShapeOptions.{}) },
+		init: World.{ live: Default, planned: Default, font, plan: Font.plan(font, Font.ShapeOptions.{}) },
 		enabled: |_| [At(Default), At(Half), At(Peak), Replan, Reuse],
 		step: |world, action| match action {
 			At(location) => { ..world, live: location, font: move(world.font, location) }

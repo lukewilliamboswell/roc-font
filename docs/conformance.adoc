@@ -1,20 +1,14 @@
+[#conformance-testing-roc-font]
 = Conformance testing roc-font
 :toc: left
 :toclevels: 2
 
-This chapter is for contributors. It explains how roc-font is compared with
-reference implementations: the case format, the driver, the oracle records,
-the review (gating and scored suites), the font corpus, curated imports from
-HarfBuzz's test suites, and how to add cases, case sources and oracles. Why
-conformance is shaped this way ("record once, replay cheaply") is in
-architecture §7.1 and §7.2.
+The conformance suite compares roc-font with recorded results from
+HarfBuzz, OTS, fontTools and Chrome. To replay the cases, you need
+Python's standard library and a Roc compiler. Install the reference
+tools only when recording new results.
 
 == Overview
-
-An oracle (HarfBuzz, OTS, fontTools, Chrome) is slow to install and slow to
-run; roc-font is fast. So each oracle answer is recorded once, committed, and
-replayed by string comparison. The normal loop needs only Python's standard
-library and a Roc compiler.
 
 ----
 tests/cases/*.jsonc --> scripts/conformance.py --(line protocol)--> tools/driver (native Roc)
@@ -35,7 +29,8 @@ HarfBuzz's test syntax. HarfBuzz's `.tests` files are only an import source.
 
 |`tests/cases/*.jsonc`
 |Our own cases (the authority), in the JSONC case format below. Among them:
-`default-fonts.jsonc` (the three default fonts at several locations),
+`static-defaults.jsonc` (the ten built-in faces), `default-fonts.jsonc`
+(the three variable fixtures at several locations),
 `collections.jsonc` (faces of `ttcf` files), `corpus-fonts.jsonc` (the
 pinned corpus fonts) and `chrome.jsonc` (Chrome widths).
 
@@ -83,8 +78,6 @@ package, never the reverse. No `.roc` file is generated.
 
 [source,sh]
 ----
-export ROC=/path/to/roc                      # the latest Roc nightly
-
 python3 scripts/conformance.py               # build the driver, run every case, compare
 python3 scripts/conformance.py inter --diff  # one case file, with expected/actual
 
@@ -253,14 +246,13 @@ Three case fields select a variable font's location, mirroring roc-font's
   `hb_font_set_var_named_instance`. It cannot be combined with the other
   two. An index past the font's instances is an oracle `error`.
 
-*The default is Regular, not the default instance.* A case without any of
-the three measures at `Font.Variation.{}`: `wght` 400, `wdth` 100 and the
-font's default optical size, as a browser does. HarfBuzz's own default is
-the font's default instance, which is Light for Merriweather and Fira
-Code, so the oracle is never left to its default: `_common.resolve_location`
-reads the face's `fvar` and gives the oracle *every* axis at the value the
-case selects (unclamped; HarfBuzz clamps as the format defines). The
-resolved location is written into the record as `location`:
+Omitting all three fields selects `Font.Variation.{}`, which sets
+`wght` to 400, `wdth` to 100 and `opsz` to the
+font's default optical size. The variable Merriweather and Fira Code
+fixtures default to Light in HarfBuzz. To select Regular consistently,
+`_common.resolve_location` reads `fvar` and passes every axis to the
+oracle. HarfBuzz clamps the values to the axis ranges. The record
+includes the resolved settings in `location`.
 
 [source,json]
 ----
@@ -313,7 +305,7 @@ underline and strikeout offset and size (`MVAR` at a location). The record's
 `<gid>=<x_min>,<y_min>,<x_max>,<y_max>`, the ink box
 from `hb_font_get_glyph_extents` (y up), or `<gid>=empty` for a glyph without
 outline (HarfBuzz reports a zero box or fails). At a non-default location
-this needs `gvar` (phase 3).
+the reader uses `gvar` when present.
 |===
 
 All values are font units at a scale of the units per em. Kinds other than
@@ -570,16 +562,15 @@ not detect scripts (that belongs to the `unicode` package), so following
 HarfBuzz's guess is what makes the comparison fair. Our own cases are sent
 with their own options only, so they test the default path a caller gets.
 
-`_common.driver_request` writes requests; `Case.request` parses them (with
-expects for every field and error). By hand:
+`_common.driver_request` writes requests and `Case.request` parses
+them. To inspect one response, build the driver through the conformance
+script, then pipe a tab-separated request to the binary.
 
 [source,sh]
 ----
-roc build tools/driver/main.roc --output=.roc-font-tmp/conformance/driver
+python3 scripts/conformance.py inter
 printf 'x\ttests/fonts/Inter-Regular-metrics.ttf\tshape\t41,56\t\n' | .roc-font-tmp/conformance/driver
 # x	[2=0+1273|456=1+1413]
-.roc-font-tmp/conformance/driver --explain < requests.txt
-roc test tools/driver/Case.roc
 ----
 
 The driver is a consumer like any other, so it is tested as shipped:
@@ -591,8 +582,7 @@ sources are absent). It rebuilds the binary into
 `.roc-font-tmp/conformance/` (or `$ROC_FONT_TMPDIR/conformance/`) whenever
 a driver source is newer or the bundle differs from the one it was built
 against (recorded beside it in `driver.package`), and sends every runnable
-case in one process. `--source` builds from `package/` directly, for quick
-local iteration only.
+case in one process.
 
 Measured on 2026-10-24 with protocol 2: building takes about 7 s; the 6117 requests of
 the full local run (our cases, the curated slice and the 6203-case
@@ -611,10 +601,11 @@ What the driver does with today's public API, and the limits that follow:
 * `advances`, `metrics` and `extents` call `Font.advance`, `Font.metrics`
   and `Font.extents` on the font at the request's location. roc-font's
   descent is a depth (positive below the baseline); the driver negates it
-  for the notation. `extents` gives `<gid>=empty` for `Empty`.
-* Where the package still measures a variable font at its default instance
-  (kerning and glyph boxes, see `Font.at`), cases at other locations are
-  known failures until that is wired.
+  for the notation. The driver records both `Empty` and `Unknown` as
+  `<gid>=empty`.
+* Without `HVAR`, advances keep their base widths. HarfBuzz can derive
+  widths from `gvar` phantom points. The cases in `gvar-advances.jsonc`
+  record this difference for both advance queries and shaped text.
 
 Some nightlies report problems inside the cached basic-cli platform and
 exit non-zero although the binary is built.
@@ -848,11 +839,12 @@ https://learn.microsoft.com/en-us/typography/opentype/spec/glyf#composite-glyph-
 
 === Committed fixtures
 
-`package/fonts/` holds the three default fonts; `default-fonts.jsonc` and
-`corpus-fonts.jsonc` read them in place, pinned with `font_sha256`, so their
-cases always run. `tests/fonts/` holds small real fonts with their licences (today Inter's
-metrics-only subset: hmtx, cmap, GSUB, GPOS and glyph bounding boxes, but no
-outlines, `name` or `post`). `tests/cases/fixtures/` holds tiny crafted
+`static-defaults.jsonc` reads the ten built-in faces in `package/fonts/`.
+The original variable faces are test fixtures in
+`tests/fonts/default-variable/`. Both `default-fonts.jsonc` and
+`corpus-fonts.jsonc` reference these fixtures by path and SHA-256.
+`tests/fonts/` also holds licensed subsets and fonts for individual
+scripts and tables. `tests/cases/fixtures/` holds tiny crafted
 fonts for unhappy paths, all derived from one generated font with one
 defect each. They are under 1 KB each and reproducible:
 
@@ -909,11 +901,11 @@ the font used):
 |`hb-in-house-trak` |HarfBuzz's `TRAK.ttf` (AAT `trak`) |2.5 KB |HarfBuzz `COPYING`
 |`hb-in-house-jellee-kern` |Jellee Roman: only a legacy `kern` table (Apple version 1.0, formats 0 and 2), no GPOS; the font of HarfBuzz's `kern-format2.tests` |34 KB |HarfBuzz `COPYING` (font: OFL-1.1)
 |`hb-fuzzing-037322204d9b`, `ots-bad-0014256514b2` |malformed fonts |12 KB, 57 KB |HarfBuzz `COPYING`, OTS BSD-style
-|`inter-variable-4.1` |Inter 4.1 variable (the default sans) |880 KB |OFL-1.1
+|`inter-variable-4.1` |Inter 4.1 variable |880 KB |OFL-1.1
 |`inter-4.1` |static Inter 4.1 Regular (Chrome width cases) |33.7 MB, 411 KB |OFL-1.1
 |`inter-4.1-ttc` |`Inter.ttc` from the same archive: 36 static faces |33.7 MB, 13.2 MB |OFL-1.1
-|`merriweather-4.009` |Merriweather 4.009 variable (the default serif) |12.9 MB, 4.6 MB |OFL-1.1 (RFN "Merriweather")
-|`fira-code-6.2` |Fira Code 6.2 variable (the default mono; cmap formats 4 and 12) |2.5 MB, 286 KB |OFL-1.1
+|`merriweather-4.009` |Merriweather 4.009 variable |12.9 MB, 4.6 MB |OFL-1.1 (RFN "Merriweather")
+|`fira-code-6.2` |Fira Code 6.2 variable (cmap formats 4 and 12) |2.5 MB, 286 KB |OFL-1.1
 |`noto-sans-2.015`, `noto-serif-2.015` |Noto Sans and Serif Regular, Latin, Greek and Cyrillic (static; cmap 4 and 12) |117 MB, 431 KB; 71 MB, 483 KB |OFL-1.1
 |`noto-sans-arabic-2.013` |Noto Sans Arabic Regular |18.8 MB |OFL-1.1
 |`noto-sans-devanagari-2.007` |Noto Sans Devanagari Regular |18.4 MB, 184 KB |OFL-1.1
@@ -921,10 +913,8 @@ the font used):
 |`source-sans-3.052` |Source Sans 3 Regular (CFF) |2.4 MB |OFL-1.1
 |===
 
-`merriweather-4.009`, `fira-code-6.2` and `inter-variable-4.1` reuse the
-upstream pins of `tools/default-fonts/pins.json`; the fetched fonts are
-byte-identical to `package/fonts/`. `inter-4.1-ttc` downloads its own copy
-of the Inter archive.
+For the original variable files, see `tests/fonts/default-variable/pins.json`.
+The static faces have separate pins in `tools/default-fonts/pins.json`.
 
 === Importing all of HarfBuzz's shaping tests
 

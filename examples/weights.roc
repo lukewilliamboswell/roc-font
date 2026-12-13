@@ -3,28 +3,28 @@ app [main!] {
 	font: "../package/main.roc",
 }
 
-import cli.Stdout
 import cli.OsStr
+import cli.Stdout
 import font.Font
 
-# Select genuine built-in static faces. Bytes match the font measured.
+# Each Inter style has its own static file. Pair the font you measure
+# with the bytes you would embed in a document.
+main! : List(OsStr) => Try({}, _)
 main! = |args| {
 	text = "Hello, world!"
-	for (name, font, bytes) in [
-		("Regular", Font.sans, Font.sans_bytes),
-		("Bold", Font.sans_bold, Font.sans_bold_bytes),
-		("Italic", Font.sans_italic, Font.sans_italic_bytes),
-		("Bold Italic", Font.sans_bold_italic, Font.sans_bold_italic_bytes),
+	for { name, font, bytes } in [
+		{ name: "Regular", font: Font.sans, bytes: Font.sans_bytes },
+		{ name: "Bold", font: Font.sans_bold, bytes: Font.sans_bold_bytes },
+		{ name: "Italic", font: Font.sans_italic, bytes: Font.sans_italic_bytes },
+		{ name: "Bold Italic", font: Font.sans_bold_italic, bytes: Font.sans_bold_italic_bytes },
 	] {
-		Stdout.line!("${name}: ${Font.width(font, text).to_str()} font units; ${bytes.len().to_str()} font bytes")?
+		units = font.width(text)
+		Stdout.line!("${name}: ${units.to_str()} font units; ${bytes.len().to_str()} font bytes")?
 	}
-	# A strict consumer checks the shaped run, then uses clusters to locate
-	# unsupported text before producing output. This serif lacks U+2318.
-	sample = match args.first() {
-		Ok(arg) => OsStr.display(arg)
-		Err(_) => "⌘K"
-	}
-	run = Font.shape(Font.serif, sample, Font.ShapeOptions.{})
+
+	# Check the shaped text before choosing a face. Merriweather lacks U+2318.
+	sample = args.first().map_ok(OsStr.display) ?? "⌘K"
+	run = Font.serif.shape(sample, Font.ShapeOptions.{})
 	missing = if (run.flags.any(Font.is_missing)) "yes" else "no"
 	Stdout.line!("Serif has missing glyphs: ${missing}")?
 	Ok({})

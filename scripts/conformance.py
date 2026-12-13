@@ -79,7 +79,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import flight  # noqa: E402
+import flight
+import roc_consumer  # noqa: E402
 from _common import (  # noqa: E402
     CASES_DIR,
     DRIVER_DIR,
@@ -119,21 +120,6 @@ def driver_sources(dep: list[str]) -> list[Path]:
     return sorted(DRIVER_DIR.glob("*.roc")) + package
 
 
-def reported_problems(output: str, package: str = "source") -> tuple[list[str], list[str]]:
-    """Files roc reported problems in, and those outside the cached platform.
-
-    Some nightlies report problems inside the cached basic-cli platform and
-    exit non-zero although the binary is built.
-    That is accepted; a problem reported in this repository's files, or in
-    the roc-font bundle (`package`, also unpacked in the package cache),
-    never is.
-    """
-    located = re.findall(r"^── [✗●] .*? ─+ (\S+?):\d+:\d+", output, flags=re.MULTILINE)
-    bundle = package.removesuffix(".tar.zst")
-    return located, [path for path in located
-                     if "/.cache/roc/packages/" not in path or (package != "source" and bundle in path)]
-
-
 def build_driver(roc: str, force: bool, dep: list[str]) -> int:
     """Build the driver against `dep` (flight.replace_dep arguments, or
     none for package/ sources) unless the binary is current."""
@@ -151,13 +137,12 @@ def build_driver(roc: str, force: bool, dep: list[str]) -> int:
     print("+ " + " ".join(command), flush=True)
     completed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
     output = completed.stdout + completed.stderr
-    located, ours = reported_problems(output, package)
-    if not DRIVER_BIN.exists() or ours or (completed.returncode != 0 and not located):
+    if not DRIVER_BIN.exists() or not roc_consumer.successful("build", completed.returncode, output):
         print(output)
         print("building the driver failed", file=sys.stderr)
         return completed.returncode or 1
     if completed.returncode != 0:
-        print(f"  note: roc exited {completed.returncode} for {len(located)} problems reported inside the cached platform; the driver was built")
+        print(output, file=sys.stderr)
     DRIVER_PACKAGE.write_text(package, encoding="utf-8")
     return 0
 
@@ -222,8 +207,7 @@ def run_driver(command_prefix: list[str], cases: list, explain: bool, locations:
     started = time.perf_counter()
     completed = subprocess.run(command, cwd=ROOT, input="".join(l + "\n" for l in lines), capture_output=True, text=True, check=False)
     elapsed = time.perf_counter() - started
-    located, ours = reported_problems(completed.stderr)
-    if completed.returncode != 0 and (ours or not located):
+    if completed.returncode != 0:
         print(completed.stdout[-2000:] + completed.stderr[-2000:])
         raise SystemExit(f"driver exited with {completed.returncode}")
     answered = 0

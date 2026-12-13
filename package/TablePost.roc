@@ -8,11 +8,8 @@ import "fonts/FiraCode-Regular.ttf" as fira_file : List(U8)
 ## the italic angle, whether the font is monospaced, and the glyphs'
 ## PostScript names.
 ##
-## Internal. Reading checks the table once, exactly as OTS 9.3.0 checks it
-## (see `read`), so a font reads exactly when a browser accepts its `post`
-## table, and reports every independent problem; after a successful read
-## every query here is total. Versions 1.0, 2.0 and 3.0 are read; any other
-## version, including the deprecated 2.5, is a problem, as OTS refuses it.
+## Like OTS 9.3.0, the reader accepts versions 1.0, 2.0 and 3.0 and
+## rejects every other version, including the deprecated 2.5.
 ##
 ## Glyph names by version:
 ##
@@ -136,7 +133,7 @@ TablePost := {
 				if Bytes.fits(t.offset, t.length, bytes.len()) {
 					match TablePost.read(bytes.sublist({ start: t.offset, len: t.length }), t.offset, glyph_count) {
 						Ok(post) => Ok(Present(post))
-						Err(problems) => Err(problems)
+						Err(issues) => Err(issues)
 					}
 				} else {
 					Err([TablePost.bad(t.offset, 0)])
@@ -157,21 +154,21 @@ TablePost := {
 		if size < 32 or (version != 0x00010000 and version != 0x00020000 and version != 0x00030000) {
 			return Err([TablePost.bad(base, 0)])
 		}
-		header = |names| {
+		with_names = |glyph_names| {
 			italic_angle: Bytes.u32(data, 4).to_u32_wrap().to_i32_wrap(),
 			underline_position: Bytes.i16(data, 8).to_i16_wrap(),
 			underline_thickness: Bytes.i16(data, 10).to_i16_wrap(),
 			fixed_pitch: Bytes.u32(data, 12) != 0,
-			names,
+			names: glyph_names,
 		}
 		if version == 0x00010000 {
-			Ok(header(Standard(if (glyph_count < 258) glyph_count else 258)))
+			Ok(with_names(Standard(glyph_count.min(258))))
 		} else if version == 0x00030000 {
-			Ok(header(NoNames))
+			Ok(with_names(NoNames))
 		} else {
 			match TablePost.read_indexed(data, base, glyph_count) {
-				Ok(names) => Ok(header(names))
-				Err(problems) => Err(problems)
+				Ok(indexed) => Ok(with_names(indexed))
+				Err(issues) => Err(issues)
 			}
 		}
 	}

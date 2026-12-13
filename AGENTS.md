@@ -8,8 +8,8 @@ issues for status and plans.
 
 ## Keep the boundary at the font
 
-- Accept font bytes and the facts needed to shape text: the text, and later
-  script, language, direction and feature choices.
+- Accept font bytes and the facts needed to shape text: the text, script,
+  language, direction, feature choices and any adjacent joining context.
 - Return font facts (metrics, character maps, glyph extents, outlines),
   glyph runs (ids, advances, offsets, clusters) and useful structural
   results.
@@ -223,9 +223,12 @@ on their intended compilers. Document the boundary and the evidence.
 CI runs it with `--smoke` (fuzzing and benchmarks only build and run
 briefly) on every pull request and daily on `main`; the allocation ratchet
 and fuzz campaigns are local, so run the full script before pushing
-hot-path or stage changes. Published final releases get roc-automation's
-shared nightly compatibility check daily. A release requires the checks to
-pass on the latest nightly. A new nightly can break an untouched change:
+hot-path or stage changes. It checks the native workload ceilings as well
+as the fixed-input allocation counts. Published final releases get roc-automation's
+shared nightly compatibility check daily. A release requires the latest
+nightly checks and a second pass of the tests and examples against the
+same bundle on the latest stable Roc release. A new nightly can break an
+untouched change:
 compare with the scheduled run on `main` first, and fix a compiler-caused
 break (including re-recording allocation counts) on its own. For a public API change or a new table, lookup type or
 shaping stage:
@@ -256,6 +259,8 @@ shaping stage:
 - where ordering, interacting choices or integer boundaries leave a gap in
   those checks, derive an independent expectation from the format contract.
   Use roc-star `Model` for bounded histories and `Solve` for integer laws.
+  Register bounded searches and integer proofs in `fuzz/spec/main.roc`.
+  Require exact state keys, reachable goals and certified claims.
   Check a plausible decision mutation in a scratch worktree. See
   `docs/fuzzing.adoc` for the suite and contributor workflow;
 - test aggregated problems, truncated and corrupted files, and empty and

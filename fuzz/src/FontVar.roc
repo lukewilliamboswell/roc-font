@@ -3,28 +3,15 @@ import star.Star
 import font.Font
 import build.FontBuild
 
-## Variable fonts: axes (`fvar`), axis maps (`avar`), advance variations
-## (`HVAR`) and metric variations (`MVAR`), and measuring at fuzzed
-## locations. The first input byte picks the shape of the font: 1 to 4
-## axes (bits 0 and 1), 2 to 5 regions (bits 2 and 3), `OS/2` typographic
-## metrics (bit 4), a delta-set index map in `HVAR` (bit 5), and axis maps
-## and regions taken raw from the input, which may be invalid (bit 6). The next 48
-## bytes choose the axes (tags, which may repeat, and ranges), the axis
-## maps, the regions, the deltas and which metrics vary; the rest chooses
-## up to eight locations (named weights and widths, optical sizes and axis
-## values, small, huge, fractional or for tags the font lacks). The same
-## choices build a font at two sizes: 32 and 256 glyphs, and 8 times the
-## regions, which only the extra glyphs use.
+## Generate matching fonts with 32 and 256 glyphs. The first byte picks
+## axis and region counts, typographic metrics, HVAR mapping and whether
+## to use raw maps and regions. The next 48 bytes define the tables.
+## Each further eight bytes select a location, up to eight locations.
 ##
-## Contract: both fonts read leniently, and in full (nothing dropped, the
-## axes as built) unless the maps and regions were raw; `at` and every query on
-## its result are total and deterministic; advances are finite and never
-## negative, and the default location (every axis at its default) gives the
-## `hmtx` advances; every glyph and metric of the smaller font measures the
-## same in the larger at every location. Reading the larger font takes at
-## most `10 × small + 256` allocations (linear); `at` and advance lookups
-## cost no more allocations in the larger font (constant per query); nothing
-## leaks.
+## Check avar knots, HVAR rows and MVAR metrics against the recipe.
+## At arbitrary locations compare both fonts and the shaped advances.
+## Count calls, requested bytes and peak growth separately for reading,
+## moving to a location and looking up the same 32 glyphs.
 test! : List(U8) => Fuzz.Outcome
 test! = |bytes| {
 	choice = bytes.first() ?? 0
@@ -32,12 +19,14 @@ test! = |bytes| {
 	places = locations(bytes.drop_first(49))
 	small = recipe(choice, picks, 1)
 	large = recipe(choice, picks, 8)
+	# The advance and box arrays grow with glyphs. Allow room for both stores and the index map.
+	FontVar.check_read!({ small: small.file, large: large.file, extra_bytes: 32 * (large.glyphs - small.glyphs) })
 	small_font = check!(small, places)
 	large_font = check!(large, places)
 	for place in places {
 		a = Font.at(small_font, place)
 		b = Font.at(large_font, place)
-		if Str.inspect(Font.metrics(a)) != Str.inspect(Font.metrics(b)) {
+		if Font.metrics(a) != Font.metrics(b) {
 			crash "metric variations differ between the fonts at ${Str.inspect(place)}"
 		}
 		for g in 0..<small.glyphs {
@@ -46,31 +35,52 @@ test! = |bytes| {
 			}
 		}
 	}
-	small_read = Star.measure!("small-read", || Font.from_bytes(small.file, Font.ReadOptions.{}))
-	large_read = Star.measure!("large-read", || Font.from_bytes(large.file, Font.ReadOptions.{}))
-	Star.expect_no_leaks!(|| Font.from_bytes(large.file, Font.ReadOptions.{}))
-	if (large_read.stats.allocs + large_read.stats.reallocs) > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
-		crash "reading a variable font 8 times larger took ${(large_read.stats.allocs + large_read.stats.reallocs).to_str()} allocations, against ${(small_read.stats.allocs + small_read.stats.reallocs).to_str()}"
-	}
 	place = places.first() ?? Font.Variation.{ weight: Bold }
 	small_at = Star.measure!("small-at", || Font.at(small_font, place))
 	large_at = Star.measure!("large-at", || Font.at(large_font, place))
 	Star.expect_no_leaks!(|| Font.at(large_font, place))
-	if (large_at.stats.allocs + large_at.stats.reallocs) > (small_at.stats.allocs + small_at.stats.reallocs) + 4 {
-		crash "moving a font with 8 times the regions took ${(large_at.stats.allocs + large_at.stats.reallocs).to_str()} allocations, against ${(small_at.stats.allocs + small_at.stats.reallocs).to_str()}"
-	}
+	# HVAR and MVAR each cache one U32 scalar per region.
+	FontVar.check_growth(
+		"at",
+		{
+			small: small_at.stats,
+			large: large_at.stats,
+			call_factor: 1,
+			extra_calls: 4,
+			extra_bytes: 2 * 4 * (large.regions.len() - small.regions.len()),
+		},
+	)
 	small_query = Star.measure!("small-query", || advances(small_at.value, small.glyphs))
 	large_query = Star.measure!("large-query", || advances(large_at.value, small.glyphs))
 	Star.expect_no_leaks!(|| advances(large_at.value, small.glyphs))
-	if (large_query.stats.allocs + large_query.stats.reallocs) > (small_query.stats.allocs + small_query.stats.reallocs) + 4 {
-		crash "looking up ${small.glyphs.to_str()} advances took ${(large_query.stats.allocs + large_query.stats.reallocs).to_str()} allocations in a font 8 times larger, against ${(small_query.stats.allocs + small_query.stats.reallocs).to_str()}"
-	}
+	FontVar.check_growth(
+		"advance",
+		{
+			small: small_query.stats,
+			large: large_query.stats,
+			call_factor: 1,
+			extra_calls: 4,
+			extra_bytes: 0,
+		},
+	)
 	Fuzz.keep
 }
 
-## The font a recipe builds: its file, glyph count, axes, and whether its
-## axis maps and regions were taken raw (and may be invalid).
-Built : { file : List(U8), glyphs : U64, axes : List({ tag : Str, min : I64, default : I64, max : I64 }), raw : Bool }
+Subtable : { regions : List(U64), rows : List(List(I64)) }
+
+Built : {
+	file : List(U8),
+	glyphs : U64,
+	axes : List({ tag : Str, min : I64, default : I64, max : I64 }),
+	maps : List(List({ from : I64, to : I64 })),
+	regions : List(List({ start : I64, peak : I64, end : I64 })),
+	subtables : List(Subtable),
+	mapping : List({ outer : U64, inner : U64 }),
+	metric_rows : Subtable,
+	metrics : List({ tag : Str, outer : U64, inner : U64 }),
+	vertical : { ascent : I64, descent : I64 },
+	raw : Bool,
+}
 
 pick : List(U8), U64 -> U64
 pick = |bytes, i| if (bytes.is_empty()) 0 else (bytes.get(i % bytes.len()) ?? 0).to_u64()
@@ -142,7 +152,8 @@ recipe = |choice, picks, copies| {
 	mapping = if (mapped) FontBuild.counting(glyphs).map(|g| if (g < small_glyphs or subtables.len() < 2) { outer: 0, inner: g % rows } else { outer: 1, inner: g % 5 }) else []
 	mask = pick(picks, 44) * 256 + pick(picks, 45)
 	values = FontBuild.counting(metric_tags.len()).keep_if(|k| mask.shr_zf_wrap(k.to_u8_wrap()).bitwise_and(1) != 0).map(|k| { tag: metric_tags.get(k) ?? "xhgt", outer: 0, inner: k % rows })
-	metric_store = FontBuild.variation_store(axis_count, regions, [{ regions: columns, rows: FontBuild.counting(11).map(|row| columns.map(|c| delta(row + 5, c))) }])
+	metric_rows = { regions: columns, rows: FontBuild.counting(11).map(|row| columns.map(|c| delta(row + 5, c))) }
+	metric_store = FontBuild.variation_store(axis_count, regions, [metric_rows])
 	mvar_values = values.map(|v| { tag: v.tag, outer: v.outer, inner: v.inner % 11 })
 	os2 = if (choice.bitwise_and(0x10) != 0) [{ tag: "OS/2", data: FontBuild.os2({ use_typo: True, typo_ascent: 750, typo_descent: -250, win_ascent: 900, win_descent: 300 }) }] else []
 	extra = [
@@ -155,7 +166,19 @@ recipe = |choice, picks, copies| {
 	# estimated from letters agree.
 	characters = FontBuild.cmap([{ system: 3, encoding: 1, subtable: FontBuild.cmap4([{ first: 0x41, last: 0x48, delta: 65536 - 0x40, glyphs: [] }]) }])
 	file = FontBuild.glyphs_font(FontBuild.counting(glyphs).map(|g| 100 + g % 400), characters, extra)
-	{ file, glyphs, axes, raw }
+	{
+		file,
+		glyphs,
+		axes,
+		maps,
+		regions,
+		subtables,
+		mapping,
+		metric_rows,
+		metrics: mvar_values,
+		vertical: if (os2.is_empty()) { ascent: 800, descent: 200 } else { ascent: 750, descent: 250 },
+		raw,
+	}
 }
 
 ## A `Dec` from a 16-bit signed value and a scale byte: whole, thousandths,
@@ -208,6 +231,91 @@ advances = |font, count| {
 	$sum
 }
 
+# At either end of every axis a valid region contributes its entire
+# delta or zero. A zero peak ignores that axis. A zero location keeps
+# the base metrics, even when all the peaks of a region are zero.
+check_corner : Built, { font : Font, edge : [Minimum, Maximum] } -> {}
+check_corner = |built, { font, edge }| {
+	settings = built.axes.map(|axis| { tag: axis.tag, value: if (edge == Minimum) -5000.Dec else 5000.Dec })
+	moved = Font.at(font, Font.Variation.{ axes: settings })
+	coords = built.axes.map(
+		|axis| match edge {
+			Minimum => if (axis.min == axis.default) 0.I64 else -16384
+			Maximum => if (axis.max == axis.default) 0.I64 else 16384
+		},
+	)
+	if Font.coordinates(moved).map(|c| c.value.to_i64()) != coords {
+		crash "wrong coordinates at ${Str.inspect(edge)}"
+	}
+	varied = coords.any(|c| c != 0)
+	active = built.regions.map(
+		|region| varied and region.map_with_index(
+			|axis, index| axis.peak == 0 or axis.peak == (coords.get(index) ?? crash "missing axis"),
+		).all(|v| v),
+	)
+	deltas = |table| table.rows.map(
+		|row| {
+			var $sum = 0.I64
+			for k in 0..<row.len() {
+				column = table.regions.get(k) ?? crash "missing region index"
+				if active.get(column) ?? crash "missing region" {
+					$sum = $sum + (row.get(k) ?? crash "missing row delta")
+				}
+			}
+			$sum
+		},
+	)
+	advances_by_row = built.subtables.map(deltas)
+	for g in 0..<built.glyphs {
+		index = if (built.mapping.is_empty()) { outer: 0, inner: g } else built.mapping.get(g) ?? crash "missing HVAR mapping"
+		rows = advances_by_row.get(index.outer) ?? crash "missing HVAR subtable"
+		change = rows.get(index.inner) ?? crash "missing HVAR row"
+		want = (100 + g.to_i64_wrap() + change).max(0)
+		got = Font.advance(moved, g.to_u32_wrap()).to_i64()
+		if got != want {
+			crash "HVAR glyph ${g.to_str()} at ${Str.inspect(edge)} advanced ${got.to_str()}, expected ${want.to_str()}"
+		}
+	}
+	changes = deltas(built.metric_rows)
+	metric = |tag| match built.metrics.find_first(|v| v.tag == tag) {
+		Ok(v) => changes.get(v.inner) ?? crash "missing MVAR row"
+		Err(_) => 0
+	}
+	actual = Font.metrics(moved)
+	expected = {
+		ascent: built.vertical.ascent + metric("hasc"),
+		descent: built.vertical.descent - metric("hdsc"),
+		line_gap: metric("hlgp"),
+		underline: { position: metric("undo"), thickness: metric("unds") },
+	}
+	if actual.ascent.to_i64() != expected.ascent or actual.descent.to_i64() != expected.descent or actual.line_gap.to_i64() != expected.line_gap or actual.underline.position.to_i64() != expected.underline.position or actual.underline.thickness.to_i64() != expected.underline.thickness {
+		crash "MVAR at ${Str.inspect(edge)} gave ${Str.inspect(actual)}, expected ${Str.inspect(expected)}"
+	}
+}
+
+# Every negative knot in the recipe maps to an exactly representable
+# design value. A repeated setting also checks that the last one wins.
+check_knots : Built, Font -> {}
+check_knots = |built, font| {
+	for i in 0..<built.axes.len() {
+		axis = built.axes.get(i) ?? crash "missing recipe axis"
+		map = built.maps.get(i) ?? crash "missing axis map"
+		match map {
+			[_, knot, ..] if axis.min < axis.default => {
+				design = 16384 * axis.default + knot.from * (axis.default - axis.min)
+				value = Dec.from_attos(design.to_i128() * 61_035_156_250_000)
+				settings = [{ tag: axis.tag, value: 5000 }, { tag: axis.tag, value }]
+				moved = Font.at(font, Font.Variation.{ axes: settings })
+				got = Font.coordinates(moved).get(i) ?? crash "missing mapped axis"
+				if got.tag != axis.tag or got.value.to_i64() != knot.to {
+					crash "avar mapped ${axis.tag} at ${value.to_str()} to ${got.value.to_str()}, expected ${knot.to.to_str()}"
+				}
+			}
+			_ => {}
+		}
+	}
+}
+
 check! : Built, List(Font.Variation) => Font
 check! = |built, places| {
 	font = match Font.from_bytes(built.file, Font.ReadOptions.{}) {
@@ -219,13 +327,33 @@ check! = |built, places| {
 			crash "a valid variable font lost tables: ${Str.inspect(Font.dropped(font))}"
 		}
 		want = built.axes.map(|a| { tag: a.tag, min: Dec.from_attos(a.min.to_i128() * 1_000_000_000_000_000_000), default: Dec.from_attos(a.default.to_i128() * 1_000_000_000_000_000_000), max: Dec.from_attos(a.max.to_i128() * 1_000_000_000_000_000_000) })
-		if Str.inspect(Font.axes(font)) != Str.inspect(want) {
+		if Font.axes(font) != want {
 			crash "the axes read are not the axes built: ${Str.inspect(Font.axes(font))}"
 		}
 	}
 	# Every axis at its default (when no tag repeats): the `hmtx` advances.
 	unique = built.axes.all(|a| built.axes.keep_if(|o| o.tag == a.tag).len() == 1)
+	if built.raw {
+		dropped = Font.dropped(font)
+		if !dropped.any(
+			|problem| match problem {
+				BadTable(p) => p.table == "avar"
+				_ => False
+			},
+		) {
+			crash "raw avar cannot contain both required endpoints"
+		}
+		match Font.from_bytes(built.file, Font.ReadOptions.{ strict: True }) {
+			Err(problems) if problems == dropped => {}
+			_ => crash "strict reading disagrees with the dropped tables"
+		}
+	}
 	if unique {
+		if !built.raw {
+			check_corner(built, { font, edge: Minimum })
+			check_corner(built, { font, edge: Maximum })
+			check_knots(built, font)
+		}
 		home = Font.at(font, Font.Variation.{ axes: built.axes.map(|a| { tag: a.tag, value: Dec.from_attos(a.default.to_i128() * 1_000_000_000_000_000_000) }) })
 		for g in 0..<built.glyphs {
 			if Font.advance(home, g.to_u32_wrap()).to_i64() != 100 + (g % 400).to_i64_wrap() {
@@ -236,7 +364,7 @@ check! = |built, places| {
 	for place in places.append(Font.Variation.{}) {
 		moved = Font.at(font, place)
 		again = Font.at(font, place)
-		if Str.inspect(Font.metrics(moved)) != Str.inspect(Font.metrics(again)) {
+		if Font.metrics(moved) != Font.metrics(again) or Font.coordinates(moved) != Font.coordinates(again) {
 			crash "the metrics at one location differ between two calls"
 		}
 		for g in 0..<(built.glyphs + 2) {
@@ -252,14 +380,105 @@ check! = |built, places| {
 			}
 		}
 		run = Font.shape(moved, "ABCDEFGH", Font.ShapeOptions.{})
-		if run.glyphs.len() != 8 or run.advances.len() != 8 or run.clusters != [0, 1, 2, 3, 4, 5, 6, 7] {
-			crash "shaping a moved font broke its run"
+		glyphs = [1.U32, 2, 3, 4, 5, 6, 7, 8]
+		if run.glyphs != glyphs or run.clusters != [0, 1, 2, 3, 4, 5, 6, 7] or run.advances != glyphs.map(|id| { x: Font.advance(moved, id), y: 0 }) {
+			crash "shaping ABCDEFGH changed glyphs, clusters or HVAR advances"
 		}
 	}
 	font
 }
 
 FontVar := {}.{
+	# The outline and layout recipes use the same axes without avar.
+	# Include both extrema and a quarter step in addition to arbitrary locations.
+	grid_locations : List({ tag : Str, min : I64, default : I64, max : I64 }), List(U8) -> List(Font.Variation)
+	grid_locations = |axes, bytes| {
+		whole = |v| Dec.from_attos(v.to_i128() * 1_000_000_000_000_000_000)
+		value = |a, b|
+			match b % 4 {
+				0 => whole(a.min)
+				1 => whole(a.default)
+				2 => whole(a.max)
+				_ => Dec.from_attos((a.min * 63 + (b // 4).to_i64_wrap() * (a.max - a.min)).to_i128() * 1_000_000_000_000_000_000 // 63)
+			}
+		count = (bytes.len() // 4).min(4)
+		chosen = FontBuild.counting(count).map(|k| Font.Variation.{ axes: axes.map_with_index(|a, i| { tag: a.tag, value: value(a, (bytes.get(4 * k + 1 + i) ?? 0).to_u64()) }) })
+		corner = |f| Font.Variation.{ axes: axes.map_with_index(|a, i| { tag: a.tag, value: whole(f(a, i)) }) }
+		grid = [-3.I64, -2, -1, 1, 2, 3].get((bytes.first() ?? 4).to_u64() % 6) ?? crash "missing grid step"
+		quarter = Font.Variation.{
+			axes: axes.map(
+				|axis| {
+					span = if (grid < 0) axis.default - axis.min else axis.max - axis.default
+					{ tag: axis.tag, value: Dec.from_attos((4 * axis.default + grid * span).to_i128() * 250_000_000_000_000_000) }
+				},
+			),
+		}
+		chosen.concat([corner(|a, _| a.max), corner(|a, _| a.min), quarter])
+	}
+
+	# Check the grid independently of the font. Each expected design value
+	# here is an exact binary fraction. Other locations exercise the full
+	# precision of the reader and feed its coordinates into the two models.
+	checked_coords : Font, { axes : List({ tag : Str, min : I64, default : I64, max : I64 }), place : Font.Variation } -> List(I64)
+	checked_coords = |font, { axes, place }| {
+		actual = Font.coordinates(font)
+		if actual.map(|c| c.tag) != axes.map(|axis| axis.tag) {
+			crash "missing or reordered variation coordinates"
+		}
+		actual.map_with_index(
+			|coord, index| {
+				axis = axes.get(index) ?? crash "missing recipe axis"
+				one = 1_000_000_000_000_000_000.I128
+				offset = match place.axes.get(index) {
+					Ok(setting) => Dec.to_attos(setting.value) - axis.default.to_i128() * one
+					Err(_) => 0
+				}
+				span = if (offset < 0) axis.default - axis.min else axis.max - axis.default
+				step = span.to_i128() * one // 4
+				if offset % step == 0 and coord.value.to_i128() != offset // step * 4096 {
+					crash "wrong grid coordinate at ${Str.inspect(place)}"
+				}
+				coord.value.to_i64()
+			},
+		)
+	}
+
+	# Keep both recipes alive until after these windows. Dropping a model
+	# during a read can mask the peak of the reader's scratch arrays.
+	check_read! : { small : List(U8), large : List(U8), extra_bytes : U64 } => {}
+	check_read! = |{ small, large, extra_bytes }| {
+		small_read = Star.measure!("small-read", || Font.from_bytes(small, Font.ReadOptions.{}))
+		large_read = Star.measure!("large-read", || Font.from_bytes(large, Font.ReadOptions.{}))
+		Star.expect_no_leaks!(|| Font.from_bytes(large, Font.ReadOptions.{}))
+		FontVar.check_growth(
+			"read",
+			{
+				small: small_read.stats,
+				large: large_read.stats,
+				call_factor: 10,
+				extra_calls: 256,
+				extra_bytes,
+			},
+		)
+	}
+
+	# Star counts the whole new request on reallocation. The peak includes
+	# memory live on entry, which differs between the two measurements.
+	check_growth : Str, { small : Star.Stats, large : Star.Stats, call_factor : U64, extra_calls : U64, extra_bytes : U64 } -> {}
+	check_growth = |stage, { small, large, call_factor, extra_calls, extra_bytes }| {
+		calls = |s| s.allocs + s.reallocs
+		peak = |s| s.peak_live_bytes - s.entry_live_bytes
+		if calls(large) > call_factor * calls(small) + extra_calls {
+			crash "${stage} allocation calls grew from ${calls(small).to_str()} to ${calls(large).to_str()}"
+		}
+		if large.requested_bytes > small.requested_bytes + extra_bytes {
+			crash "${stage} requested bytes grew from ${small.requested_bytes.to_str()} to ${large.requested_bytes.to_str()} (allowed increase ${extra_bytes.to_str()})"
+		}
+		if peak(large) > peak(small) + extra_bytes {
+			crash "${stage} peak above entry grew from ${peak(small).to_str()} to ${peak(large).to_str()} bytes (allowed increase ${extra_bytes.to_str()})"
+		}
+	}
+
 	target = Fuzz.target_with!({
 		examples: [],
 		name: "font-var",

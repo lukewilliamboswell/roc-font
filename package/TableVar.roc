@@ -1,22 +1,11 @@
-## Font variations: the design axes a variable font offers and their named
-## instances (`fvar`), how the font bends those axes (`avar` version 1), and
-## the stored deltas that move a value between masters (the
-## `ItemVariationStore` with its `VariationRegionList` and
-## `ItemVariationData` subtables, and the `DeltaSetIndexMap`), with the two
-## tables built only from them: advance-width variations (`HVAR`) and
-## font-wide metric variations (`MVAR`).
+## Read design axes and named instances (fvar), axis maps (avar version 1),
+## advance widths (HVAR) and metric adjustments (MVAR). The latter two use
+## an ItemVariationStore to weight deltas by location.
 ##
-## Internal. Reading validates every offset, count and index once, before
-## anything sized by the data is allocated, and reports every independent
-## problem. After a successful read every query here is total.
-##
-## Numbers follow HarfBuzz bit for bit. HarfBuzz normalises coordinates and
-## sums deltas in IEEE 754 single precision, and its results differ from
-## exact arithmetic near rounding ties (`docs/variable-fonts.adoc`), so this
-## module evaluates the same operations in the same order on single-precision
-## bit patterns held in `U32`, with integer arithmetic only. Every value
-## stays finite: inputs are bounded by the table formats and no operation
-## here can overflow single precision.
+## HarfBuzz normalises coordinates and sums deltas in single precision.
+## Near rounding ties, exact arithmetic can give a different font unit.
+## We use integer operations on binary32 bit patterns in HarfBuzz order.
+## The table formats bound the inputs so each result stays finite.
 TableVar := {
 	# fvar, one entry per axis. Axis values are Fixed 16.16.
 	tags : List(U32),
@@ -1429,8 +1418,12 @@ fvar_problems = |bytes|
 		Err(problems) => problems
 	}
 
-axis : U32, I64, I64, I64 -> List(U8)
-axis = |tag, low, middle, high| be_u32(tag.to_u64()).concat(be_u32(low.to_u64_wrap().bitwise_and(0xFFFFFFFF))).concat(be_u32(middle.to_u64_wrap().bitwise_and(0xFFFFFFFF))).concat(be_u32(high.to_u64_wrap().bitwise_and(0xFFFFFFFF))).concat(be_u16(0)).concat(be_u16(256))
+axis_bytes : U32, { min : I64, default : I64, max : I64 } -> List(U8)
+axis_bytes = |tag, { min, default, max }|
+	be_u32(tag.to_u64())
+		.concat([min, default, max].join_map(|v| be_u32(v.to_u64_wrap().bitwise_and(0xFFFFFFFF))))
+		.concat(be_u16(0))
+		.concat(be_u16(256))
 
 fvar_of : List(List(U8)) -> List(U8)
 fvar_of = |axes| be_u16(1).concat(be_u16(0)).concat(be_u16(16)).concat(be_u16(2)).concat(be_u16(axes.len())).concat(be_u16(20)).concat(be_u16(0)).concat(be_u16(4 * axes.len() + 4)).concat(axes.join_map(|a| a))
@@ -1438,29 +1431,39 @@ fvar_of = |axes| be_u16(1).concat(be_u16(0)).concat(be_u16(16)).concat(be_u16(2)
 one : I64
 one = 0x10000
 
-expect
-	match TableVar.read_fvar(fvar_of([axis(wght, 100 * one, 400 * one, 900 * one)])) {
-		Ok(space) => space.tags == [wght] and space.default == [400 * 65536]
-		Err(_) => False
-	}
+## A weight axis retains its tag and fixed-point default.
+expect {
+	space = TableVar.read_fvar(fvar_of([axis_bytes(wght, { min: 100 * one, default: 400 * one, max: 900 * one })]))?
+	space.tags == [wght] and space.default == [400 * 65536]
+}
 
-# Two axes out of order are two problems.
-expect
-	match TableVar.read_fvar(fvar_of([axis(wght, 500 * one, 400 * one, 900 * one), axis(wdth, 1, 2, 3), axis(opsz, 3, 2, 1)])) {
-		Err(problems) => problems == [{ table: "fvar", offset: 16, reason: AxisOrder }, { table: "fvar", offset: 56, reason: AxisOrder }]
-		Ok(_) => False
-	}
+## Report both invalid axis ranges at their own offsets.
+expect {
+	axes = [
+		axis_bytes(wght, { min: 500 * one, default: 400 * one, max: 900 * one }),
+		axis_bytes(wdth, { min: 1, default: 2, max: 3 }),
+		axis_bytes(opsz, { min: 3, default: 2, max: 1 }),
+	]
+	fvar_problems(fvar_of(axes)) == [
+		{ table: "fvar", offset: 16, reason: AxisOrder },
+		{ table: "fvar", offset: 56, reason: AxisOrder },
+	]
+}
 
-expect fvar_problems([]) == ([{ table: "fvar", offset: 0, reason: Truncated }])
-expect fvar_problems(fvar_of([axis(wght, 1, 2, 3)]).drop_last(1)) == ([{ table: "fvar", offset: 16, reason: Truncated }])
-expect fvar_problems(be_u16(2).concat(fvar_of([]).drop_first(2))) == ([{ table: "fvar", offset: 0, reason: UnsupportedVersion }])
+## Missing fvar header.
+expect fvar_problems([]) == [{ table: "fvar", offset: 0, reason: Truncated }]
 
-# A font may declare any default within its range, even at an end.
-expect
-	match TableVar.read_fvar(fvar_of([axis(wght, 300 * one, 300 * one, 700 * one)])) {
-		Ok(space) => TableVar.coords_for(space, [{ tag: wght, value: 500 }]) == [8192] and TableVar.coords_for(space, [{ tag: wght, value: 1 }]) == [0]
-		Err(_) => False
-	}
+## Truncated axis record.
+expect fvar_problems(fvar_of([axis_bytes(wght, { min: 1, default: 2, max: 3 })]).drop_last(1)) == [{ table: "fvar", offset: 16, reason: Truncated }]
+
+## Unsupported fvar major version.
+expect fvar_problems(be_u16(2).concat(fvar_of([]).drop_first(2))) == [{ table: "fvar", offset: 0, reason: UnsupportedVersion }]
+
+## Values below an axis whose default equals its minimum map to zero.
+expect {
+	space = TableVar.read_fvar(fvar_of([axis_bytes(wght, { min: 300 * one, default: 300 * one, max: 700 * one })]))?
+	TableVar.coords_for(space, [{ tag: wght, value: 500 }]) == [8192] and TableVar.coords_for(space, [{ tag: wght, value: 1 }]) == [0]
+}
 
 segment : List((I64, I64)) -> List(U8)
 segment = |pairs| be_u16(pairs.len()).concat(pairs.join_map(|(from, to)| be_i16(from).concat(be_i16(to))))

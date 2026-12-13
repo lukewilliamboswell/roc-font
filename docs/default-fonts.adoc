@@ -1,11 +1,12 @@
+[#the-default-fonts]
 = The default fonts
 :toc: left
 
-roc-font ships three families as ten unchanged upstream static TrueType
-faces. Every prepared face measures exactly the file its matching bytes
-accessor returns. Acquisition and preparation happen before the consumer
-runs; no font installation or runtime file access is needed.
+Choose a style by name. The ten built-in faces are static TrueType files
+that roc-font reads at compile time. Each has a matching byte constant
+for embedding the exact file you measured.
 
+[#built-in-styles]
 == Families and styles
 
 [cols="1,2,2",options="header"]
@@ -18,16 +19,16 @@ runs; no font installation or runtime file access is needed.
 
 Append `_bytes` to any face name for its exact file. `Font.sans_licence`,
 `Font.serif_licence` and `Font.mono_licence` apply to every style of that
-family. Regular is weight 400 and Bold is 700. These files have no variable
-axes; optical size and width are the upstream text face's fixed design,
-not settings consumers need to resolve. No generated instance, subsetting,
-renaming, hinting change or outline modification is performed.
+family. Regular is weight 400 and Bold is 700. Width and optical size
+are fixed. Use `Font.sans_bold` for Inter Bold. Calling `Font.at` on
+a static face leaves it unchanged.
 
 The faces total 7,070,508 bytes. With licences and Roc modules the bundle
 must remain below Roc's default 10 MiB uncompressed package limit. Each
 face and byte constant is independent; an application need only retain the
 ones it uses. The complete default set ships in the main package.
 
+[#built-in-coverage]
 == Coverage and limitations
 
 A character map describes available characters, not a guarantee of correct
@@ -54,28 +55,18 @@ Upright Merriweather has U+A69C/U+A69D, which its italic lacks; italic has
 U+03A0, which upright lacks. Inter italic also has a smaller repertoire
 than upright. Do not assume styles cover identical text.
 
-Supported shaping is the package's default shaper and Hebrew shaper;
-Arabic joining, Indic and other specialised shapers remain outside the
-current supported contract. Mark attachment, cursive and contextual
-positioning remain unsupported. Mapping a character does not establish
-support for those shaping operations, including decomposed accents.
+For example, Merriweather lacks U+2318 (⌘). If your text includes
+“⌘K”, Inter and Fira Code both map the symbol. Your application chooses
+whether to switch fonts.
 
-There is no automatic fallback or synthetic style selection. A strict
-consumer uses `Font.shape_checked`, rejects exhausted budgets, then checks
-`run.flags` with `Font.is_missing`; `Font.cluster_ranges` locates missing
-text. A scalar-only cmap precheck is insufficient because normalisation
-and substitutions affect the shaped result. Paragraph segmentation,
-script policy and structured document errors belong to the consumer.
+Check the shaped result before drawing or embedding text. Normalisation
+and substitutions can change which glyphs a run needs. Use
+`Font.shape_checked` to detect a shaping limit, then inspect `run.flags`
+with `Font.is_missing` and locate the affected text with
+`Font.cluster_ranges`. A mapped character alone tells you nothing about
+whether a font provides the required joining forms or mark positions.
 
-The asset and coverage decisions requested in
-https://github.com/lukewilliamboswell/roc-font/issues/13[issue 13] are implemented
-by these pinned static faces and the native `DefaultFontsTests` consumer
-checks. Coverage is the selected face's actual repertoire, available through
-`Font.code_points`; the package promises no additional cross-family coverage.
-Merriweather does not map U+2318 (the command key symbol). Mono italic is unavailable;
-see https://github.com/tonsky/FiraCode/issues/134[Fira Code's italic tracker].
-No cross-family substitution is implied by either limitation.
-
+[#built-in-provenance]
 == Provenance and licences
 
 `tools/default-fonts/pins.json` records every file's size, SHA-256, upstream
@@ -104,33 +95,19 @@ streams each archive once to temporary storage, verifies its complete hash
 before comparing members, and removes downloads afterward. The serif
 archive is approximately 348 MB; ordinary consumers never download it.
 
-== Migration from variable defaults
+[#switching-to-static-faces]
+== Switching from variable defaults
 
-This is a breaking asset migration: measurements, glyph ids and metadata
-may differ, even at Regular. Upstream static Inter and variable Inter are
-not interchangeable builds. Recheck layout and downstream snapshots.
+If you previously used the variable defaults, recheck line widths, glyph
+ids and metadata, even for Regular. The upstream static and variable
+builds can differ. `Font.axes` and `Font.instances` return empty lists
+for the static faces. To vary a weight continuously, load your own
+variable font and use `Font.at`.
 
-Select `Font.sans_bold` instead of `Font.at(Font.sans, ...)`. `Font.at`
-continues to work for caller-supplied variable fonts, but cannot change
-these static faces. `Font.axes` and `Font.instances` are empty for them.
-The original variable fonts remain test-only fixtures with their existing
-conformance witnesses; they never enter the shipped bundle.
+The original variable fonts remain in `tests/fonts/default-variable/` for
+conformance tests. The package bundle contains only the static faces.
 
-== Consumer handoff
-
-For roc-pdf issues
-https://github.com/lukewilliamboswell/roc-pdf/issues/69[69] and
-https://github.com/lukewilliamboswell/roc-pdf/issues/75[75], use each prepared
-face and its matching static bytes, retain its family licence, and validate
-the actual selected text/style before returning document bytes. A PDF
-writer still owns registration limits, embedding/subsetting, extraction,
-rendering and PDF conformance evidence. This API provides static files,
-not a runtime sfnt exporter or PDF generation.
-
-Future default upgrades require breaking-change review, exact pins,
-upstream verification, cached oracle checkpoints, native consumer tests,
-size and build-cost checks, and reviewed downstream layout changes.
-
+[#built-in-build-cost]
 == Native build cost
 
 Measured on arm64 macOS with nightly-2026-10-28-bad769b and basic-cli

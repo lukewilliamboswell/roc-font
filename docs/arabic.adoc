@@ -1,6 +1,7 @@
 = Horizontal Arabic shaping
 
-Select `Arab` and supply one logical run of text to `Font.shape` or
+Use `Font.ShapeOptions.{ script: "Arab" }` for one logical run of text
+with `Font.shape` or
 `Font.shape_planned`. At style or font boundaries within a line, pass
 adjacent logical text with `Font.ArabicContext`. The five nearest scalars
 on each side can affect joining forms. Only the item contributes glyphs,
@@ -15,7 +16,7 @@ positioning subsequently attaches marks and cursive glyphs where the
 font provides those lookups.
 
 The reference is HarfBuzz 14.6.0 for modern horizontal Arabic and the
-pinned Noto Sans Arabic 2.013 face. This slice excludes legacy Arabic
+pinned Noto Sans Arabic 2.013 face. The shaper omits legacy Arabic
 presentation-form fallback, `stch` elongation, Arabic mark reordering for
 modifier combining marks, and joining shapers for other scripts.
 

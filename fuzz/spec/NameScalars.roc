@@ -1,39 +1,19 @@
 import build.FontBuild
 import font.Font
 import star.Solve
+import Proof
 
 # Unicode 18.0.0, D91 and Table 3-5, UTF-16 bit distribution.
 # https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-3/
 NameScalars := {}.{
+	proof_target = Solve.prove_target(proof_config)
+
 	check : {} -> Bool
 	check = |_| proof({}) and cases.all(agrees)
 }
 
 proof : {} -> Bool
-proof = |_| {
-	result = Solve.prove_within(
-		{ high: Solve.uint(10), low: Solve.uint(10) }.Solve,
-		|fields| {
-			# Twenty bits hold the two payloads. Use 21 for the scalar,
-			# since adding the supplementary base can carry into bit 20.
-			high = fields.high.to_width(21)
-			low = fields.low.to_width(21)
-			lead = 0xD800 + high
-			trail = 0xDC00 + low
-			decoded = 0x10000 + (lead - 0xD800) * 1024 + (trail - 0xDC00)
-
-			# Table 3-5 adds one to the upper four payload bits.
-			upper = (high.shr_wrap(6) + 1).shl_wrap(16)
-			lower = high.bitwise_and(63).shl_wrap(10).bitwise_or(low)
-			Solve.all([decoded.eq(upper.bitwise_or(lower)), decoded.gte(0x10000), decoded.lte(0x10FFFF)])
-		},
-		512,
-	)
-	match result {
-		Ok(Proved) => True
-		other => crash "supplementary scalar proof: ${Str.inspect(other)}"
-	}
-}
+proof = |_| Proof.check(proof_config)
 
 Case : { label : Str, units : List(U64), selected : List(U8) }
 
@@ -69,4 +49,24 @@ agrees = |case| {
 			}
 		Err(problems) => crash "${case.label}: strict reader rejected the name table ${Str.inspect(problems)}"
 	}
+}
+
+proof_config = Solve.ProofTarget.{
+	name: "utf16-surrogate-pair",
+	vars: { high: Solve.uint(10), low: Solve.uint(10) }.Solve,
+	claim: |fields| {
+		# Twenty bits hold the two payloads. Use 21 for the scalar,
+		# since adding the supplementary base can carry into bit 20.
+		high = fields.high.to_width(21)
+		low = fields.low.to_width(21)
+		lead = 0xD800 + high
+		trail = 0xDC00 + low
+		decoded = 0x10000 + (lead - 0xD800) * 1024 + (trail - 0xDC00)
+
+		# Table 3-5 adds one to the upper four payload bits.
+		upper = (high.shr_wrap(6) + 1).shl_wrap(16)
+		lower = high.bitwise_and(63).shl_wrap(10).bitwise_or(low)
+		Solve.all([decoded.eq(upper.bitwise_or(lower)), decoded.gte(0x10000), decoded.lte(0x10FFFF)])
+	},
+	budget: 512,
 }

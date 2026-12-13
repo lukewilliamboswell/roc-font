@@ -11,73 +11,65 @@ import "../../tests/fonts/Inter-Regular-metrics.ttf" as inter_file : List(U8)
 ## `FontBuild.fuzz_font`). Without a font, or with one that cannot be read,
 ## the text is shaped with Inter.
 ##
-## Shaping is deterministic; a run's lists are index-aligned; its clusters
-## lie inside the text, in order for left-to-right text and in reverse for
-## right-to-left; it never has more than 64 glyphs per byte of text (or
-## 16384 in all), HarfBuzz's bound; only the unsafe-to-break flag is set;
-## the same with features turned off over part of the text, and with
-## script and language tags (real ones, and the text's first bytes as a
-## language tag), deterministically; shaping with a
-## plan agrees with shaping directly, and so does shaping scalars with
-## their offsets, tracing them (with one origin per glyph, the same twice)
-## and checking the budgets (complete, or over budget with that same run
-## and at least one bound named, the bounds tracing names); the width is
-## the sum of the advances.
-## Shaping 8 times the
-## text (16 against 2 copies) must not take more than about 8 times the
-## allocations, and must free what it allocates.
+## The direct, planned, scalar, checked and traced routes must agree.
+## Check the width independently and compare the allocation cost of
+## shaping two and sixteen copies of the same prefix.
 test! : List(U8) => Fuzz.Outcome
 test! = |bytes| {
 	split = split_at_marker(bytes)
 	read = if (split.font.is_empty()) Err([]) else Font.from_bytes(FontBuild.fuzz_font(split.font, inter_file), Font.ReadOptions.{})
 	font = read ?? inter
 	text = Str.from_utf8_lossy(split.text)
-	n = text.to_utf8().len()
+	utf8 = text.to_utf8()
+	scalars = decode(utf8)
+	n = utf8.len()
+	forward = { utf8, count: scalars.len(), direction: LeftToRight }
+	backward = { ..forward, direction: RightToLeft }
 	ltr = Font.shape(font, text, Font.ShapeOptions.{})
-	if Str.inspect(ltr) != Str.inspect(Font.shape(font, text, Font.ShapeOptions.{})) {
+	if ltr != Font.shape(font, text, Font.ShapeOptions.{}) {
 		crash "shaping the same text twice gave different runs"
 	}
-	check_run!(n, ltr, False)
+	FontShape.check_run!(ltr, forward)
 	plan = Font.plan(font, Font.ShapeOptions.{})
-	if Str.inspect(Font.shape_planned(font, plan, text)) != Str.inspect(ltr) {
+	if Font.shape_planned(font, plan, text) != ltr {
 		crash "shaping with a plan differs from shaping directly"
 	}
-	scalars = decode(text.to_utf8())
-	if Str.inspect(Font.shape_scalars(font, plan, scalars)) != Str.inspect(ltr) {
+	if Font.shape_scalars(font, plan, scalars) != ltr {
 		crash "shaping scalars with their offsets differs from shaping the text"
 	}
 	traced_result = Font.shape_traced(font, plan, text)
 	traced = match traced_result {
 		Ok(t) => { run: t.run, origins: t.origins, budgets: [] }
+		Err(OverBudget({ budgets: [], .. })) => crash "traced shaping reported no exhausted bound"
 		Err(OverBudget(t)) => t
 	}
-	if Str.inspect(traced.run) != Str.inspect(ltr) or traced.origins.len() != ltr.glyphs.len() {
+	if traced.run != ltr or traced.origins.len() != ltr.glyphs.len() {
 		crash "a traced run differs from the run, or its origins are not index-aligned"
 	}
-	if Str.inspect(Font.shape_traced(font, plan, text)) != Str.inspect(traced_result) {
+	if Font.shape_traced(font, plan, text) != traced_result {
 		crash "tracing the same text twice gave different results"
 	}
 	checked_budgets = match Font.shape_checked(font, plan, text) {
 		Ok(run) => {
-			if Str.inspect(run) != Str.inspect(ltr) {
+			if run != ltr {
 				crash "a checked run differs from the run"
 			}
 			[]
 		}
 		Err(OverBudget({ run, budgets })) => {
-			if Str.inspect(run) != Str.inspect(ltr) or budgets.is_empty() {
+			if run != ltr or budgets.is_empty() {
 				crash "an over-budget run differs from the run, or names no bound"
 			}
 			budgets
 		}
 	}
-	if Str.inspect(checked_budgets) != Str.inspect(traced.budgets) {
+	if checked_budgets != traced.budgets {
 		crash "traced and checked shaping name different bounds"
 	}
 	rtl = Font.shape(font, text, Font.ShapeOptions.{ direction: RightToLeft, script: "Hebr" })
-	check_run!(n, rtl, True)
+	FontShape.check_run!(rtl, backward)
 	latin_rtl = Font.shape(font, text, Font.ShapeOptions.{ direction: RightToLeft })
-	check_run!(n, latin_rtl, True)
+	FontShape.check_run!(latin_rtl, backward)
 	# Script and language tags: one of a few real ones, and the text's
 	# first bytes as a language tag, so arbitrary tags plan totally and
 	# deterministically.
@@ -89,20 +81,20 @@ test! = |bytes| {
 	for chosen in [language, raw_language] {
 		tagged = Font.ShapeOptions.{ script, language: chosen, direction: LeftToRight }
 		tagged_run = Font.shape(font, text, tagged)
-		check_run!(n, tagged_run, False)
-		if Str.inspect(tagged_run) != Str.inspect(Font.shape_planned(font, Font.plan(font, tagged), text)) {
+		FontShape.check_run!(tagged_run, forward)
+		if tagged_run != Font.shape_planned(font, Font.plan(font, tagged), text) {
 			crash "shaping with a script and language is not deterministic"
 		}
 	}
 	half = n // 2
 	ranged = Font.shape(font, text, Font.ShapeOptions.{ features: [Font.Feature.{ tag: "liga", value: 0, end: half }, Font.Feature.{ tag: "kern", value: 0, start: half }, Font.Feature.{ tag: "smcp" }] })
-	check_run!(n, ranged, False)
+	FontShape.check_run!(ranged, forward)
 	measured = Font.width(font, text)
 	total = ltr.advances.fold(0.I64, |sum, a| sum + a.x.to_i64())
 	if measured.to_i64() != total.max(-2147483648).min(2147483647) {
 		crash "the width is not the sum of the advances"
 	}
-	scaling!(font, repeated(text, 2), repeated(text, 16))
+	scaling!(font, { small: repeated(text, 2), large: repeated(text, 16) })
 	Fuzz.keep
 }
 
@@ -110,36 +102,6 @@ test! = |bytes| {
 ## License 1.1).
 inter : Font
 inter = Font.from_bytes(inter_file, Font.ReadOptions.{}) ?? crash "the Inter test font could not be read"
-
-## A run's lists are index-aligned, its clusters lie inside the text and
-## run in order (backwards for right-to-left), and it grew within bounds.
-check_run! : U64, Font.Run, Bool => {}
-check_run! = |bytes, run, rtl| {
-	n = run.glyphs.len()
-	if run.advances.len() != n or run.offsets.len() != n or run.clusters.len() != n or run.flags.len() != n {
-		crash "a run's lists are not index-aligned"
-	}
-	if n > (64 * bytes).max(16384) {
-		crash "shaping grew ${bytes.to_str()} bytes of text to ${n.to_str()} glyphs"
-	}
-	if !run.clusters.all(|c| c.to_u64() < bytes) {
-		crash "a cluster lies outside the text"
-	}
-	var $k = 1
-	while $k < n {
-		a = run.clusters.get($k - 1) ?? 0
-		b = run.clusters.get($k) ?? 0
-		if if (rtl) a < b else a > b {
-			crash "clusters are out of order"
-		}
-		$k = $k + 1
-	}
-	# Bit 0 is unsafe to break; bit 1 marks glyph 0 drawn for a character
-	# the font does not map, so it is never set on another glyph.
-	if !run.flags.all(|f| f <= 3) or run.flags.map2(run.glyphs, |f, g| f.bitwise_and(2) != 0 and g != 0).any(|bad| bad) {
-		crash "a flag other than unsafe-to-break or missing is set, or missing on a real glyph"
-	}
-}
 
 split_at_marker : List(U8) -> { text : List(U8), font : List(U8) }
 split_at_marker = |bytes| {
@@ -175,21 +137,86 @@ repeated = |text, copies| {
 	Str.join_with(List.repeat(piece, copies), " ")
 }
 
-## Shaping 8 times the text costs about 8 times the allocations, and frees
-## them all.
-scaling! : Font, Str, Str => {}
-scaling! = |font, small, large| {
+## Compare allocator calls, traffic and additional peak memory independently.
+scaling! : Font, { small : Str, large : Str } => {}
+scaling! = |font, { small, large }| {
 	small_cost = Star.measure!("small-cost", || Font.width(font, small))
 	large_cost = Star.measure!("large-cost", || Font.width(font, large))
 	Star.expect_no_leaks!(|| Font.width(font, large))
-	if (large_cost.stats.allocs + large_cost.stats.reallocs) > 10 * (small_cost.stats.allocs + small_cost.stats.reallocs) + 256 {
-		crash "shaping 8 times the text took ${(large_cost.stats.allocs + large_cost.stats.reallocs).to_str()} allocations, against ${(small_cost.stats.allocs + small_cost.stats.reallocs).to_str()}"
-	}
+	FontShape.check_cost!("width", { small: small_cost.stats, large: large_cost.stats, growth: Eightfold(256) })
 }
 
 FontShape := {}.{
+	# Star includes live inputs in each peak. Subtract them before comparing
+	# calls so retaining the larger prepared font cannot mask scratch space.
+	check_cost! : Str, { small : Star.Stats, large : Star.Stats, growth : [Eightfold(U64), Unused] } => {}
+	check_cost! = |stage, { small, large, growth }| {
+		limits = match growth {
+			Eightfold(slack) => { factor: 10, calls: slack, bytes: 4096 }
+			Unused => { factor: 1, calls: 8, bytes: 0 }
+		}
+		cost = |stats| {
+			calls: stats.allocs + stats.reallocs,
+			requested: stats.requested_bytes,
+			peak: stats.peak_live_bytes - stats.entry_live_bytes,
+		}
+		before = cost(small)
+		after = cost(large)
+		if after.calls > limits.factor * before.calls + limits.calls
+			or after.requested > limits.factor * before.requested + limits.bytes
+			or after.peak > limits.factor * before.peak + limits.bytes {
+			crash "${stage} exceeded ${Str.inspect(growth)} allocation bounds: ${Str.inspect({ before, after })}"
+		}
+	}
+
+	check_run! : Font.Run, { utf8 : List(U8), count : U64, direction : [LeftToRight, RightToLeft] } => {}
+	check_run! = |run, { utf8, count, direction }| {
+		n = run.glyphs.len()
+		if run.advances.len() != n or run.offsets.len() != n or run.clusters.len() != n or run.flags.len() != n {
+			crash "a run's lists are not index-aligned"
+		}
+		if n > (64 * count).max(16384) or (count == 0 and n != 0) {
+			crash "shaping ${count.to_str()} scalars gave ${n.to_str()} glyphs"
+		}
+		# Walk from the last logical cluster towards the first. Equal
+		# neighbours draw the same slice, even in a reversed run.
+		ranges = Font.cluster_ranges(run, utf8.len())
+		if ranges.len() != n {
+			crash "cluster ranges lost glyph alignment"
+		}
+		var $start = utf8.len()
+		var $end = utf8.len()
+		for k in 0..<n {
+			index = if (direction == RightToLeft) k else n - 1 - k
+			cluster = run.clusters.get(index) ?? crash "missing cluster"
+			if cluster > $start or (utf8.get(cluster) ?? 0x80).bitwise_and(0xC0) == 0x80 {
+				crash "cluster is out of order or off a UTF-8 boundary"
+			}
+			if cluster < $start {
+				$end = $start
+				$start = cluster
+			}
+			if ranges.get(index) != Ok({ start: $start, end: $end }) {
+				crash "wrong text range at glyph ${index.to_str()}"
+			}
+			flag = run.flags.get(index) ?? crash "missing flag"
+			if Font.is_missing(flag) != (flag.bitwise_and(2) != 0) or Font.is_unsafe_to_break(flag) != (flag.bitwise_and(1) != 0) {
+				crash "the flag queries disagree with the run's bits"
+			}
+			if flag > 3 or (flag.bitwise_and(2) != 0 and run.glyphs.get(index) != Ok(0)) {
+				crash "unknown flag or missing flag on a real glyph"
+			}
+		}
+	}
+
 	target = Fuzz.target_with!({
-		examples: [],
+		examples: [
+			Fuzz.saved({
+				name: "mixed UTF-8 widths and combining marks",
+				revision: "1",
+				bytes: "office é אְ 👩‍💻".to_utf8(),
+			}),
+		],
 		name: "font-shape",
 		generator: Fuzz.raw_bytes,
 		test!,

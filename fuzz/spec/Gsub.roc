@@ -4,6 +4,8 @@ import font.Font
 import build.FontBuild
 
 Gsub := [].{
+	search_target = Model.explore_exact_target(search)
+
 	target : Target
 	target = {
 		machine = model(32)
@@ -128,10 +130,21 @@ model = |max_letters| {
 
 # Every string of 0 to 5 letters of this alphabet, with each of the four
 # recipes. Choose contributes one action to the maximum depth.
+
+## Lookup order covers every bounded history and reaches every goal.
 expect {
-	report = Model.explore(model(5), Model.Options.{ depth: 7, key: |state| state })
+	report = Model.explore(search.machine, { depth: search.depth, key: |state| state })
 	if (report.verdict, report.states, report.steps, report.depth, report.reached.len()) != (Holds(Exhausted), 1457, 1456, 6, 5) {
 		crash "${Model.explain(report)} ${Str.inspect(report.verdict)}"
 	}
 	True
+}
+
+search = Model.ExploreExactTarget.{
+	name: "gsub-order-exhaustive",
+	machine: model(5),
+	depth: 7,
+	show_state: Str.inspect,
+	show_event: Str.inspect,
+	paired_target_name: "gsub-order",
 }

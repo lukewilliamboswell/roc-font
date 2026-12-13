@@ -1,3 +1,4 @@
+import FontShape
 import star.Fuzz
 import star.Star
 import font.Font
@@ -12,14 +13,9 @@ import build.FontBuild
 ## first glyphs; every pair of the smaller font is kerned the same in the
 ## larger. The text uses glyphs of the smaller font.
 ##
-## Contract: both fonts read; the glyphs are the text's; the width (the sum
-## of the advances) is the sum of the glyphs' advances plus the kerning of
-## every adjacent pair the recipe kerns; both fonts give the same run, and
-## shaping twice gives the same run; runs are index-aligned with clusters
-## in range and in order. Reading the larger font takes at most `10 × small
-## + 256` allocations (linear), shaping the same text with a plan costs no
-## more allocations in the larger font (constant per call), and nothing
-## leaks.
+## Check each pair's share of the advances, offsets and break flags as
+## well as the total width. Reading scales with the table. The extra
+## pairs must cost no additional space when shaping with a plan.
 test! : List(U8) => Fuzz.Outcome
 test! = |bytes| {
 	choice = bytes.first() ?? 0
@@ -28,23 +24,23 @@ test! = |bytes| {
 	large = recipe(choice, picks, 16)
 	glyphs = text_glyphs(small, picks)
 	text = Str.from_utf8_lossy(glyphs.join_map(utf8))
-	small_font = check!(small, text, glyphs)
-	large_font = check!(large, text, glyphs)
+	# Keep both recipes alive through the measurements. Dropping the
+	# unused pair lists inside the read would hide its peak live bytes.
 	small_read = Star.measure!("small-read", || Font.from_bytes(small.file, Font.ReadOptions.{}))
 	large_read = Star.measure!("large-read", || Font.from_bytes(large.file, Font.ReadOptions.{}))
 	Star.expect_no_leaks!(|| Font.from_bytes(large.file, Font.ReadOptions.{}))
-	if (large_read.stats.allocs + large_read.stats.reallocs) > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
-		crash "reading 8 times the kerning pairs took ${(large_read.stats.allocs + large_read.stats.reallocs).to_str()} allocations, against ${(small_read.stats.allocs + small_read.stats.reallocs).to_str()}"
-	}
-	small_plan = Font.plan(small_font, Font.ShapeOptions.{})
-	large_plan = Font.plan(large_font, Font.ShapeOptions.{})
-	small_shape = Star.measure!("small-shape", || Font.shape_planned(small_font, small_plan, text))
-	large_shape = Star.measure!("large-shape", || Font.shape_planned(large_font, large_plan, text))
-	Star.expect_no_leaks!(|| Font.shape_planned(large_font, large_plan, text))
-	if (large_shape.stats.allocs + large_shape.stats.reallocs) > (small_shape.stats.allocs + small_shape.stats.reallocs) + 8 {
-		crash "kerning one text with 8 times the pairs took ${(large_shape.stats.allocs + large_shape.stats.reallocs).to_str()} allocations, against ${(small_shape.stats.allocs + small_shape.stats.reallocs).to_str()}"
-	}
-	if Str.inspect(small_shape.value) != Str.inspect(large_shape.value) {
+	FontShape.check_cost!("read", { small: small_read.stats, large: large_read.stats, growth: Eightfold(256) })
+	small_font = check!(small, text, glyphs)
+	large_font = check!(large, text, glyphs)
+	small_plan = Star.measure!("small-plan", || Font.plan(small_font, Font.ShapeOptions.{}))
+	large_plan = Star.measure!("large-plan", || Font.plan(large_font, Font.ShapeOptions.{}))
+	FontShape.check_cost!("plan", { small: small_plan.stats, large: large_plan.stats, growth: Unused })
+	small_shape = Star.measure!("small-shape", || Font.shape_planned(small_font, small_plan.value, text))
+	large_shape = Star.measure!("large-shape", || Font.shape_planned(large_font, large_plan.value, text))
+	Star.expect_no_leaks!(|| Font.shape_planned(small_font, small_plan.value, text))
+	Star.expect_no_leaks!(|| Font.shape_planned(large_font, large_plan.value, text))
+	FontShape.check_cost!("shape", { small: small_shape.stats, large: large_shape.stats, growth: Unused })
+	if small_shape.value != large_shape.value {
 		crash "pairs the text does not use changed its run"
 	}
 	Fuzz.keep
@@ -149,20 +145,37 @@ check! = |built, text, glyphs| {
 		Ok(f) => f
 		Err(problems) => crash "a valid kerning font was rejected: ${Str.inspect(problems)}"
 	}
-	n = text.to_utf8().len()
+	input = { utf8: text.to_utf8(), count: glyphs.len(), direction: LeftToRight }
 	run = Font.shape(font, text, Font.ShapeOptions.{})
-	check_run!(n, run, False)
-	# Glyph 0 (U+E000) is the missing glyph; the font maps it all the same.
+	FontShape.check_run!(run, input)
+	# The format 4 delta sends U+E000 to glyph 0, which means missing.
 	if run.glyphs.map(|g| g.to_u64()) != glyphs {
 		crash "kerning changed the glyphs"
 	}
+	# GPOS records adjust only the left advance. Legacy kern splits a
+	# value across the pair. The right glyph takes the rounded-up half
+	# in both its advance and its placement, even when it starts a pair.
 	var $want = 0
+	var $carry = 0
+	var $unsafe = False
 	for k in 0..<glyphs.len() {
-		g = glyphs.get(k) ?? 0
-		$want = $want + 100 + (g % 400).to_i64_wrap()
-		if k + 1 < glyphs.len() {
-			$want = $want + kerning(built, g, glyphs.get(k + 1) ?? 0)
+		g = glyphs.get(k) ?? crash "missing source glyph"
+		width = 100 + (g % 400).to_i64_wrap()
+		value = match glyphs.get(k + 1) {
+			Ok(next) => kerning(built, g, next)
+			Err(_) => 0
 		}
+		right = if (built.format != 2) 0 else if (value < 0) -((-value) // 2) else (value + 1) // 2
+		advance = { x: (width + $carry + value - right).to_i32_wrap(), y: 0 }
+		offset = { x: $carry.to_i32_wrap(), y: 0 }
+		flags = (if (g == 0) 2 else 0) + (if ($unsafe) 1 else 0)
+		if run.advances.get(k) != Ok(advance) or run.offsets.get(k) != Ok(offset)
+			or run.flags.get(k) != Ok(flags) or run.clusters.get(k) != Ok(3 * k) {
+			crash "wrong pair position at ${k.to_str()}: expected ${Str.inspect({ advance, offset, unsafe: $unsafe })}, got ${Str.inspect(run)}"
+		}
+		$want = $want + width + value
+		$unsafe = value != 0
+		$carry = right
 	}
 	got = run.advances.fold(0, |sum, a| sum + a.x.to_i64())
 	if got != $want {
@@ -171,41 +184,22 @@ check! = |built, text, glyphs| {
 	if Font.width(font, text).to_i64() != got {
 		crash "the width is not the sum of the advances"
 	}
-	if Str.inspect(run) != Str.inspect(Font.shape(font, text, Font.ShapeOptions.{})) {
+	if run != Font.shape(font, text, Font.ShapeOptions.{}) {
 		crash "shaping the same text twice gave different runs"
 	}
-	check_run!(n, Font.shape(font, text, Font.ShapeOptions.{ direction: RightToLeft }), True)
+	FontShape.check_run!(Font.shape(font, text, Font.ShapeOptions.{ direction: RightToLeft }), { ..input, direction: RightToLeft })
 	font
-}
-
-## A run's lists are index-aligned, its clusters lie inside the text and
-## run in order (backwards for right-to-left), and it grew within bounds.
-check_run! : U64, Font.Run, Bool => {}
-check_run! = |bytes, run, rtl| {
-	n = run.glyphs.len()
-	if run.advances.len() != n or run.offsets.len() != n or run.clusters.len() != n or run.flags.len() != n {
-		crash "a run's lists are not index-aligned"
-	}
-	if n > (64 * bytes).max(16384) {
-		crash "shaping grew ${bytes.to_str()} bytes of text to ${n.to_str()} glyphs"
-	}
-	if !run.clusters.all(|c| c.to_u64() < bytes) {
-		crash "a cluster lies outside the text"
-	}
-	var $k = 1
-	while $k < n {
-		a = run.clusters.get($k - 1) ?? 0
-		b = run.clusters.get($k) ?? 0
-		if if (rtl) a < b else a > b {
-			crash "clusters are out of order"
-		}
-		$k = $k + 1
-	}
 }
 
 FontGpos := {}.{
 	target = Fuzz.target_with!({
-		examples: [],
+		examples: [
+			Fuzz.saved({
+				name: "overlapping negative odd kern pairs",
+				revision: "1",
+				bytes: [2, 3, 0, 0],
+			}),
+		],
 		name: "font-gpos",
 		generator: Fuzz.raw_bytes,
 		test!,

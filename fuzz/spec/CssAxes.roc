@@ -19,7 +19,13 @@ CssAxes := {}.{
 
 Choice : [Default, AllStyles, Italic, Custom, OverrideWidth, Limits]
 
-World : { font : Font, choice : Choice }
+# The choices determine the prepared data. Compare the observed coordinates
+# too, so a stale location on a return path is a key collision.
+World := { font : Font, choice : Choice }.{
+	is_eq : World, World -> Bool
+	is_eq = |left, right| left.choice == right.choice
+		and Font.coordinates(left.font) == Font.coordinates(right.font)
+}
 
 fixture : {} -> Font
 fixture = |_| {
@@ -80,9 +86,9 @@ agrees = |world| {
 
 machine : {} -> Model.Machine(World, Choice)
 machine = |_| {
-	init: { font: fixture({}), choice: Default },
+	init: World.{ font: fixture({}), choice: Default },
 	enabled: |_| [Default, AllStyles, Italic, Custom, OverrideWidth, Limits],
-	step: |world, choice| { font: Font.at(world.font, settings(choice)), choice },
+	step: |world, choice| World.{ font: Font.at(world.font, settings(choice)), choice },
 	rules: [
 		Model.always("each requested tag selects its own coordinate and advance", agrees),
 		Model.step_sometimes("a lone italic setting resets omitted axes and ignores an unmatched tag", |{ before, after, event: _ }| before.choice == AllStyles and after.choice == Italic),

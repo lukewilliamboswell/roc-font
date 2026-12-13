@@ -4,12 +4,9 @@ import Bytes
 ## The naming table (`name`): the font's human-readable strings, such as its
 ## family name, stored once per platform, encoding and language.
 ##
-## Internal. Reading checks the table exactly as OTS 9.3.0 does (see
-## `read`), so a font reads exactly when a browser accepts its names, and
-## reports every independent problem. After a successful read every query
-## here is total and returns a valid `Str`. Nothing is decoded or copied when reading: the prepared
-## table is the checked table bytes, and a query decodes the one string it
-## chooses.
+## Reading checks the records and keeps a view of the original bytes.
+## A query decodes only the string it selects. See `read` for the OTS
+## 9.3.0 checks and the limits on what OTS can write back.
 ##
 ## Strings are decoded from two encodings:
 ##
@@ -67,7 +64,7 @@ TableName := {
 	family_name : TableName -> Try(Str, [Missing])
 	family_name = |name|
 		match TableName.string(name, 16) {
-			Ok(family) => Ok(family)
+			Ok(typographic) => Ok(typographic)
 			Err(Missing) => TableName.string(name, 1)
 		}
 
@@ -112,11 +109,11 @@ TableName := {
 		platform_id = Bytes.u16(name.bytes, at)
 		encoding = Bytes.u16(name.bytes, at + 2)
 		language = Bytes.u16(name.bytes, at + 4)
-		utf16 = TableName.utf16_encoding(platform_id, encoding)
-		usable = TableName.kept(name, at) and (!utf16 or TableName.well_formed(name.bytes, name.storage + Bytes.u16(name.bytes, at + 10), Bytes.u16(name.bytes, at + 8)))
+		is_utf16 = TableName.utf16_encoding(platform_id, encoding)
+		usable = TableName.kept(name, at) and (!is_utf16 or TableName.well_formed(name.bytes, name.storage + Bytes.u16(name.bytes, at + 10), Bytes.u16(name.bytes, at + 8)))
 		if !usable {
 			TableName.unranked
-		} else if platform_id == 3 and TableName.utf16_encoding(platform_id, encoding) {
+		} else if platform_id == 3 and is_utf16 {
 			if language == 0x0409 {
 				0
 			} else if TableName.english(name, language) {
@@ -124,7 +121,7 @@ TableName := {
 			} else {
 				5
 			}
-		} else if platform_id == 0 and TableName.utf16_encoding(platform_id, encoding) {
+		} else if platform_id == 0 and is_utf16 {
 			if (language >= 0x8000 and TableName.english(name, language)) 2 else 3
 		} else if platform_id == 1 and encoding == 0 and language == 0 {
 			4
@@ -175,7 +172,7 @@ TableName := {
 				if Bytes.fits(t.offset, t.length, bytes.len()) {
 					match TableName.read(bytes.sublist({ start: t.offset, len: t.length }), t.offset) {
 						Ok(name) => Ok(Present(name))
-						Err(problems) => Err(problems)
+						Err(issues) => Err(issues)
 					}
 				} else {
 					Err([TableName.bad(t.offset, 0)])

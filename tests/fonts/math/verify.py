@@ -43,7 +43,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='math-',dir=temp) as directory:
         work=Path(directory);binary=work/'math-queries'
         with flight.flight(roc,work=work) as dep:
-            subprocess.run([roc,'build','--opt=speed',str(HERE/'query.roc'),f'--output={binary}',*dep],cwd=ROOT,check=True)
+            subprocess.run([sys.executable,str(ROOT/'scripts'/'roc_consumer.py'),roc,'build','--opt=speed',str(HERE/'query.roc'),f'--output={binary}',*dep],cwd=ROOT,check=True)
         requests=''.join(f"{c['id']}\t{HERE/c['font']}\t{c.get('request',c['weight'])}\t"+
                          ('*' if args.full else ','.join(map(str,c['glyphs'])))+'\n' for c in cases)
         result=subprocess.run([str(binary)],input=requests,text=True,capture_output=True,cwd=ROOT,timeout=120,check=True)

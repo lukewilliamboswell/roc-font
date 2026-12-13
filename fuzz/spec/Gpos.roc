@@ -4,6 +4,8 @@ import font.Font
 import build.FontBuild
 
 Gpos := [].{
+	search_target = Model.explore_exact_target(search)
+
 	target : Target
 	target = {
 		machine = model(32)
@@ -147,10 +149,21 @@ model = |max_letters| {
 
 # All 0–5 letter strings over A, B and C, for the three second-record
 # choices. The recipe choice itself is one action.
+
+## Pair cursors exhaust the bounded histories and reach every goal.
 expect {
-	report = Model.explore(model(5), Model.Options.{ depth: 7, key: |state| state })
+	report = Model.explore(search.machine, { depth: search.depth, key: |state| state })
 	if (report.verdict, report.states, report.steps, report.depth, report.reached.len()) != (Holds(Exhausted), 1093, 1092, 6, 5) {
 		crash "${Model.explain(report)} ${Str.inspect(report.verdict)}"
 	}
 	True
+}
+
+search = Model.ExploreExactTarget.{
+	name: "gpos-pair-cursors-exhaustive",
+	machine: model(5),
+	depth: 7,
+	show_state: Str.inspect,
+	show_event: Str.inspect,
+	paired_target_name: "gpos-pair-cursors",
 }

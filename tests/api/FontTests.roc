@@ -2,8 +2,7 @@ import font.Font
 import build.FontBuild
 import "../../tests/fonts/Inter-Regular-metrics.ttf" as inter_file : List(U8)
 
-## The tests of reading a font and querying it, through the public `Font`
-## API exactly as the package ships it. Run with `roc test tests/api/main.roc`.
+## Read and query real and synthetic fonts through the public `Font` API.
 FontTests :: {}.{}
 
 # Inter Regular (version 4, SIL Open Font License 1.1), as a metrics-only
@@ -52,21 +51,21 @@ expect
 		Ok(_) => False
 	}
 
-# Every byte of a font corrupted in turn never crashes reading.
+## At each of 16 sampled positions, reading either succeeds or names a problem.
 expect {
-	var $read = 0
+	var $unexplained = []
 	for k in 0..<16 {
 		at = (k * 9973 + 12) % inter_file.len()
-		match Font.from_bytes(inter_file.set(at, 0xFF) ?? inter_file, Font.ReadOptions.{}) {
-			Ok(_) => {
-				$read = $read + 1
+		damaged = inter_file.set(at, 0xFF)?
+		match Font.from_bytes(damaged, Font.ReadOptions.{}) {
+			Err([]) => {
+				$unexplained = $unexplained.append(at)
 			}
-			Err(problems) => {
-				$read = $read + (if (problems.is_empty()) 100 else 1)
-			}
+			Err(_) => {}
+			Ok(_) => {}
 		}
 	}
-	$read == 16
+	$unexplained == []
 }
 
 # ------------------------------------------------------------ test helpers
@@ -860,8 +859,46 @@ expect {
 }
 expect kerning_of(basic_with("GPOS", gpos([{ kind: 2, subtables: [simple_pairs] }, { kind: 2, subtables: [class_pairs] }])), [1, 2]) == [-61, 0]
 
-# Extension lookups (type 9) hold their subtables behind a 32-bit offset.
+## A GPOS extension lookup can apply both pair formats through 32-bit offsets.
 expect kerning_of(basic_with("GPOS", gpos([{ kind: 9, subtables: [FontBuild.extension(2, simple_pairs), FontBuild.extension(2, class_pairs)] }])), [1, 2, 3]) == [-50, -33, 0]
+
+## Both reading modes report a malformed GPOS extension at its header.
+expect {
+	pair = FontBuild.extension(2, simple_pairs)
+	broken = [
+		{ fault: "short header", bytes: pair.take_first(7) },
+		{ fault: "unknown format", bytes: FontBuild.patch(pair, 0, FontBuild.u16(2)) },
+		{ fault: "zero type", bytes: FontBuild.extension(0, simple_pairs) },
+		{ fault: "nested extension", bytes: FontBuild.extension(9, pair) },
+		{ fault: "null offset", bytes: FontBuild.patch(pair, 4, FontBuild.u32(0)) },
+		{ fault: "inside header", bytes: FontBuild.patch(pair, 4, FontBuild.u32(7)) },
+		{ fault: "past end", bytes: FontBuild.patch(pair, 4, FontBuild.u32(pair.len())) },
+	]
+	var $failures = []
+	for { fault, bytes } in broken {
+		data = gpos([{ kind: 9, subtables: [bytes] }])
+		# GPOS is the first table and the extension ends it.
+		tables = [{ tag: "GPOS", data }].concat(FontBuild.basic)
+		offset = 12 + 16 * tables.len() + data.len() - bytes.len()
+		file = FontBuild.file(tables)
+		for strict in [False, True] {
+			match Font.from_bytes(file, Font.ReadOptions.{ strict }) {
+				Err([BadTable({ table: "GPOS", offset: at })]) if at.to_u64() == offset => {}
+				_ => {
+					$failures = $failures.append({ fault, strict })
+				}
+			}
+		}
+	}
+	$failures == []
+}
+
+## A lookup cannot mix pair positioning with another extension type.
+expect {
+	single = FontBuild.pack([U16(1), Ref(FontBuild.coverage1([1])), U16(4), I16(-12)])
+	subtables = [FontBuild.extension(2, simple_pairs), FontBuild.extension(1, single)]
+	kinds_of(basic_with("GPOS", gpos([{ kind: 9, subtables }]))) == ["BadTable(GPOS)"]
+}
 
 # Lookups of other types and extensions of other types are not pair
 # positioning. Pair lookups of any default feature apply, as in HarfBuzz
@@ -919,9 +956,7 @@ expect {
 	kerning_of(basic_with("GPOS", gpos([{ kind: 2, subtables: [subtable] }])), [1, 2, 3, 2]) == [-9, 0, 0, 0]
 }
 
-# A pair set shared by many first glyphs kerns every glyph that shares it.
-# (That reading keeps one subtable, read in place, is checked inside the
-# package: `package/LayoutKerningTests.roc`.)
+## A shared pair set kerns every first glyph that refers to it.
 expect {
 	n = 300
 	set = FontBuild.pack([U16(n)].concat(FontBuild.counting(n).join_map(|g| [U16(g), I16(-1)])))

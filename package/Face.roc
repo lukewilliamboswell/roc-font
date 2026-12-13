@@ -25,9 +25,9 @@ import Sorted
 ## (`moved`) that variable queries read.
 ##
 ## Internal. Reading composes the table readers (`from_tables` of each
-## `Table*` and `Layout*` module) and applies the reading mode. Lenient
-## reading accepts what OTS 9.3.0 accepts, so a font reads exactly when a
-## browser would draw it:
+## `Table*` and `Layout*` module) and applies the reading mode. OTS 9.3.0
+## is the reference for the checks below. Lenient reading also drops
+## a damaged `MATH` table and records its problems.
 ##
 ## - a broken `head`, `hhea`, `maxp`, `hmtx`, `cmap`, `loca`, `glyf`,
 ##   `OS/2`, `post`, `name`, `GSUB`, `GPOS` or `GDEF`, or a structurally

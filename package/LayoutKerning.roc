@@ -10,38 +10,28 @@ import LayoutAnchor
 import LayoutAttachment
 import LayoutCursive
 
-## Pair positioning: the pair adjustment lookups of `GPOS` (lookup type
-## 2, directly or through an extension) that a shaping plan lists, and the
-## horizontal format 0 subtables of a TrueType `kern` table, which HarfBuzz
-## applies when the plan's `GPOS` language system has no `kern` feature.
+## Horizontal positioning applies GPOS pairs, cursive connections and
+## mark attachments. The plan falls back to horizontal TrueType `kern`
+## pairs when GPOS kerning is unavailable.
 ##
-## Reading checks every offset and count a positioning step will follow
-## and keeps the tables' bytes; positioning reads coverage, class
-## definitions, pair sets and value records in place. Reading therefore
-## allocates a few lists per table, not per pair, pair set or glyph. The
-## checked subtables are one flat list in lookup list order; `ends` holds,
-## for each lookup of the lookup list, the end of its subtables in that
-## list (a lookup no feature reaches, or of another type, has none) and
-## its properties (`props`, see below).
+## Reading checks the offsets and counts that positioning will use.
+## Coverage, class definitions, anchors and value records stay in the
+## table bytes. Pair subtables share a flat list in lookup order.
+## For each lookup, `ends` packs the end index of its pairs into the low
+## 32 bits of `end` and a cursive or mark lookup offset into the high bits.
+## The low 32 bits of `props` hold the flags and mark filtering set.
+## The remaining bits identify the lookup type and whether GDEF classifies
+## every glyph in the mark coverage as a mark.
 ##
-## `Kern` is a `kern` format 0 subtable: `count` pairs of six bytes from
-## `at`, sorted by their first and second glyph (reading checks the order,
-## since lookups search it). `Sets` is GPOS pair format 1 and `Classes`
-## pair format 2; their fields are offsets into the table and the
-## subtable's value formats. Of each value record the x and y placement
-## and the x advance are used (horizontal text), each with its device
-## table's delta from the `GDEF` item variation store (`lv`) at the
-## location `loc` (`LayoutVar`). Reading checks every device a query can
-## reach (`LayoutVar.check_pair`). At the default location no device
-## applies, and positioning reads the stored values only.
+## `Kern` holds sorted six-byte pairs from a format 0 subtable. GPOS
+## format 1 (`Sets`) lists pairs by first glyph. Format 2 (`Classes`) uses
+## a grid of glyph classes. Both use the x and y placement and x advance
+## from each value record. Away from the default location, a device can
+## add a delta from the GDEF variation store to each of these values.
 ##
-## Pairs are found as HarfBuzz finds them, with its skipping iterator: a
-## lookup's flags (`props`: the lookup flag plus its mark filtering set
-## times 65536, 0 for a lookup not read) decide, with the glyph classes of `GDEF`
-## (`gdef`), which glyphs it sees. A first glyph it ignores starts no
-## pair; between the first and second glyph it passes over glyphs it
-## ignores and default ignorable characters, so a pair is found across
-## skipped marks. A `kern` table ignores marks, as HarfBuzz applies it.
+## GPOS uses lookup flags and GDEF classes to decide which glyphs can
+## start a pair. It skips ignored glyphs and default-ignorable characters
+## when looking for the second glyph. Legacy kerning skips marks.
 LayoutKerning := {
 	data : List(U8),
 	common : LayoutCommon,
@@ -880,16 +870,10 @@ LayoutKerning := {
 				}
 		}
 
-	## Every pair adjustment lookup a feature of a `GPOS` table lists
-	## (including the alternate feature tables and lookup variations of its
-	## `FeatureVariations`, which may swap lookups in at some locations),
-	## with its script and feature lists, its lookup properties, and the
-	## device tables of its value records checked against the `GDEF` store
-	## `lv`. A lookup whose flag uses a mark filtering set holds the set's
-	## index after its subtable offsets. Problems give their offset in the
-	## table. A device outside the table or of an unknown
-	## format breaks the table (OTS rejects it); a variation index outside
-	## the store is listed in `deltas`.
+	## Check pair, cursive and mark lookups reachable through a feature or
+	## a feature variation. Keep pair records and the lookup offsets for
+	## cursive and mark positioning. A malformed device breaks GPOS. A
+	## missing variation row goes in `deltas` for the variation checks.
 	read_gpos : List(U8), U64, LayoutVar, LayoutGdef -> Try(Gpos, [Bad(U64)])
 	read_gpos = |gpos, glyph_count, lv, gdef| {
 		size = gpos.len()
@@ -916,23 +900,23 @@ LayoutKerning := {
 				$props = if (filtering) flag + Bytes.u16(gpos, lookup + 6 + 2 * count) * 65536 else flag
 				if kind == 2 or kind == 3 or kind == 4 or kind == 5 or kind == 6 or kind == 9 {
 					$steps = LayoutKerning.spend(gpos, $steps, count)?
-					var $supported_kind = 0
+					var $lookup_kind = 0
 					var $marks_only = True
 					for s in 0..<count {
 						at = lookup + Bytes.u16(gpos, lookup + 6 + 2 * s)
-						extended = kind == 9 and Bytes.fits(at, 8, size)
-						subkind = if (extended) Bytes.u16(gpos, at + 2) else kind
-						target = if (extended) at + Bytes.u32(gpos, at + 4) else at
-						if subkind == 2 or subkind == 3 or subkind == 4 or subkind == 5 or subkind == 6 {
-							if $supported_kind != 0 and $supported_kind != subkind {
-								return Err(Bad(at))
-							}
-							$supported_kind = subkind
+						{ kind: subkind, target } = if kind == 9 {
+							LayoutCommon.read_extension(gpos, { at, table: Gpos })?
+						} else {
+							{ kind, target: at }
 						}
+						# All subtables of an extension lookup must agree on the type.
+						if s > 0 and $lookup_kind != subkind {
+							return Err(Bad(at))
+						}
+						$lookup_kind = subkind
 						if subkind == 2 {
-							start = target
-							done = LayoutKerning.read_pair(gpos, start, glyph_count, $steps)?
-							$steps = match LayoutVar.check_pair(lv, gpos, start, glyph_count, done.steps) {
+							done = LayoutKerning.read_pair(gpos, target, glyph_count, $steps)?
+							$steps = match LayoutVar.check_pair(lv, gpos, target, glyph_count, done.steps) {
 								Ok(checked) => checked.steps
 								Err(BadAt(problem)) if problem.reason == DeltaIndex => {
 									$deltas = $deltas.append(problem.offset)
@@ -943,17 +927,11 @@ LayoutKerning := {
 							}
 							$subtables = $subtables.append(done.value)
 						} else if subkind == 3 {
-							if extended and (Bytes.u16(gpos, at) != 1 or Bytes.u32(gpos, at + 4) == 0) {
-								return Err(Bad(at))
-							}
 							done = LayoutCursive.read(gpos, target, glyph_count, $steps, lv, $deltas)?
 							$deltas = done.deltas
 							$steps = done.steps
 							$locator = lookup
 						} else if subkind == 4 or subkind == 5 or subkind == 6 {
-							if extended and (Bytes.u16(gpos, at) != 1 or Bytes.u32(gpos, at + 4) == 0) {
-								return Err(Bad(at))
-							}
 							done = LayoutMark.read(gpos, target, glyph_count, $steps, subkind == 5, lv, $deltas)?
 							$deltas = done.deltas
 							$steps = done.steps
@@ -965,8 +943,8 @@ LayoutKerning := {
 					}
 					# Bits 32 and above are unused by flags and filtering set IDs.
 					if $locator != 0 {
-						$props = $props.bitwise_or($supported_kind.shl_wrap(32))
-						if $supported_kind != 3 and $marks_only {
+						$props = $props.bitwise_or($lookup_kind.shl_wrap(32))
+						if $lookup_kind != 3 and $marks_only {
 							$props = $props.bitwise_or(LayoutKerning.mark_coverage_class)
 						}
 					}

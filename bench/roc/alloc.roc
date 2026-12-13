@@ -1,6 +1,6 @@
 app [target] {
 	font: "../../package/main.roc",
-	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst",
 }
 
 import star.Fuzz
@@ -12,7 +12,7 @@ import FontBench
 ## once inside Star.measure!, and then crashes on purpose to report
 ## the counts. The harness uses the native runner's raw single-input mode
 ## (no exploration), so large benchmark fonts are not limited by the quality
-## supervisor's 1 MiB corpus bound. Exit 77 and this exact marker are required.
+## supervisor's 2 MiB corpus bound. Exit 77 and this exact marker are required.
 ##
 ## `allocations` counts every roc_alloc and roc_realloc the operation made.
 ## `leaked` is how many of them were still live after the operation's result

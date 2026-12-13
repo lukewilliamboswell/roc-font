@@ -1,20 +1,16 @@
 app [target] {
 	build: "../../tests/support/main.roc",
 	font: "../../package/main.roc",
-	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst",
+	star: platform "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst",
 }
 
 # roc-star workloads: how the cost of reading, planning, mapping and shaping
 # grows with the quantity it depends on, and representative jobs on the
-# shipped fonts. Never a fuzz target and never run in CI; see
-# docs/benchmarks.adoc#workloads.
+# shipped fonts. Run with scripts/bench.py --check --growth.
 #
 # A run returns its input with its result whenever the input holds a font:
 # the runner drops what a run returns after the measurement, and freeing a
 # large font is not the cost of the operation.
-#
-#     roc build --debug bench/roc/workloads.roc --output=<fresh path>
-#     <fresh path> bench [NAME...] [--agent]
 
 import star.Bench
 import star.Star
@@ -116,6 +112,7 @@ reading : List(U8), Str -> Target
 reading = |choices, name| Bench.workload({
 	name,
 	cases: copy_counts,
+	max_growth: Linear,
 	setup: |copies| FontBuild.scaled(choices, copies),
 	run: |bytes| { font: read(bytes), bytes },
 })
@@ -128,6 +125,9 @@ sizes = [1024, 2048, 4096, 8192, 16384]
 copy_counts : List(U64)
 copy_counts = [32, 64, 128, 256, 512]
 
+label_counts : List(U64)
+label_counts = [16, 32, 64, 128, 256]
+
 target = Star.suite([
 	# Reading: the size is the number of copies of every table item, so the
 	# font grows linearly with it.
@@ -137,12 +137,14 @@ target = Star.suite([
 	Bench.workload({
 		name: "plan a font with n items of every kind",
 		cases: copy_counts,
+		max_growth: Linear,
 		setup: |copies| read(FontBuild.scaled(every_kind, copies)),
 		run: |font| { plan: Font.plan(font, Font.ShapeOptions.{}), font },
 	}),
 	Bench.workload({
 		name: "shape 64 characters with a font of n items of every kind",
 		cases: copy_counts,
+		max_growth: Logarithmic,
 		setup: |copies| {
 			font = read(FontBuild.scaled(every_kind, copies))
 			{ font, plan: Font.plan(font, Font.ShapeOptions.{}), scalars: Font.code_points(font).take_first(64).map_with_index(|scalar, offset| { scalar, offset }) }
@@ -152,6 +154,7 @@ target = Star.suite([
 	Bench.workload({
 		name: "list the code points of a font with n map entries",
 		cases: copy_counts,
+		max_growth: Linear,
 		setup: |copies| read(FontBuild.scaled([0], copies)),
 		run: |font| { code_points: Font.code_points(font), font },
 	}),
@@ -160,12 +163,14 @@ target = Star.suite([
 	Bench.workload({
 		name: "look up n characters",
 		cases: sizes,
+		max_growth: Linear,
 		setup: |n| mapped(Font.sans, n),
 		run: |code_points| code_points.fold(0.U64, |sum, cp| sum + (Font.glyph(Font.sans, cp) ?? 0).to_u64()),
 	}),
 	Bench.workload({
 		name: "measure the outline extents of n glyphs",
 		cases: sizes,
+		max_growth: Linear,
 		setup: |n| glyph_ids(Font.sans, n),
 		run: |glyphs| glyphs.fold(
 			0.I64,
@@ -178,20 +183,30 @@ target = Star.suite([
 	Bench.workload({
 		name: "shape n bytes of text with a plan",
 		cases: sizes,
+		max_growth: Linear,
 		setup: |n| { plan: Font.plan(Font.sans, Font.ShapeOptions.{}), text: text(n) },
 		run: |input| checksum(Font.shape_planned(Font.sans, input.plan, input.text)),
 	}),
 	Bench.workload({
 		name: "measure the width of n bytes of text",
 		cases: sizes,
+		max_growth: Linear,
 		setup: |n| text(n),
 		run: |line| Font.width(Font.sans, line),
 	}),
 	Bench.workload({
 		name: "shape n labels, planning each",
-		cases: [16, 32, 64, 128, 256],
+		cases: label_counts,
+		max_growth: Linear,
 		setup: |n| labels(n),
 		run: |all| all.fold(0.U64, |sum, label| sum.plus_wrap(checksum(Font.shape(Font.sans, label, Font.ShapeOptions.{})))),
+	}),
+	Bench.workload({
+		name: "shape n labels with one plan",
+		cases: label_counts,
+		max_growth: Linear,
+		setup: |n| { plan: Font.plan(Font.sans, Font.ShapeOptions.{}), labels: labels(n) },
+		run: |input| input.labels.fold(0.U64, |sum, label| sum.plus_wrap(checksum(Font.shape_planned(Font.sans, input.plan, label)))),
 	}),
 	# Representative jobs on real fonts.
 	Bench.scenario({

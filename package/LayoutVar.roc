@@ -269,7 +269,7 @@ LayoutVar := {
 		var $steps = 0
 		match part(4, TableVar.u16(gdef, 4))? {
 			Present(at) => {
-				$steps = LayoutVar.check_class_def(gdef, at, glyph_count, 4, $steps)?
+				$steps = LayoutVar.check_class_def(gdef, { at, glyph_count, max_class: 4, steps: $steps })?
 			}
 			Absent => {}
 		}
@@ -287,7 +287,7 @@ LayoutVar := {
 		}
 		match part(10, TableVar.u16(gdef, 10))? {
 			Present(at) => {
-				$steps = LayoutVar.check_class_def(gdef, at, glyph_count, 0xFFFF, $steps)?
+				$steps = LayoutVar.check_class_def(gdef, { at, glyph_count, max_class: 0xFFFF, steps: $steps })?
 			}
 			Absent => {}
 		}
@@ -374,9 +374,9 @@ LayoutVar := {
 		}
 	}
 
-	## OTS's `ParseClassDefTable` at `at` with classes up to `classes`.
-	check_class_def : List(U8), U64, U64, U64, U64 -> Try(U64, Problem)
-	check_class_def = |data, at, glyph_count, classes, steps| {
+	## GDEF allows glyph classes 0–4 and mark attachment classes up to 65535.
+	check_class_def : List(U8), { at : U64, glyph_count : U64, max_class : U64, steps : U64 } -> Try(U64, Problem)
+	check_class_def = |data, { at, glyph_count, max_class, steps }| {
 		size = data.len()
 		bad = |offset, reason| Err({ table: "GDEF", offset, reason })
 		if !TableVar.fits(at, 4, size) {
@@ -399,7 +399,7 @@ LayoutVar := {
 				return bad(at, Truncated)
 			}
 			for i in 0..<count {
-				if TableVar.u16(data, at + 6 + 2 * i) > classes {
+				if TableVar.u16(data, at + 6 + 2 * i) > max_class {
 					return bad(at + 6 + 2 * i, ClassValue)
 				}
 			}
@@ -420,7 +420,7 @@ LayoutVar := {
 				if first > last or ($last_end != 0 and first <= $last_end) {
 					return bad(r, RangeOrder)
 				}
-				if TableVar.u16(data, r + 4) > classes {
+				if TableVar.u16(data, r + 4) > max_class {
 					return bad(r + 4, ClassValue)
 				}
 				$last_end = last

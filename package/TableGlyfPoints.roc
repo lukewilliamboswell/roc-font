@@ -1,20 +1,12 @@
 import TableVar
 
-## TrueType outline points (`glyf`, located through `loca`, with the side
-## bearings and advances of `hmtx`): the points of simple glyphs (flags,
-## coordinates, contour end points), the component records of composite
-## glyphs (glyph, offset or anchor points, scale or 2x2 transform), the four
-## phantom points, and glyph extents at the default location.
+## Decode TrueType outlines for TableGvar. Simple glyphs supply contour
+## points. Composite glyphs name children and give their placement and
+## transform. The horizontal metrics locate the first two phantom points.
 ##
-## Internal. Reading checks every glyph once: `loca` ascending and inside
-## `glyf`; every simple glyph's end points strictly increasing, its
-## instructions, flags (with no repeat running past the last point) and
-## coordinates inside the glyph; every component record inside its glyph
-## and naming an existing glyph; no composite cycle; and the work any glyph
-## can cost bounded (nesting depth, expanded components and points, and the
-## work of applying variations, at HarfBuzz's limits). After a successful
-## read every query here is total. `TableGvar` applies variations to the
-## points this module decodes.
+## Reading checks glyph boundaries, contour ends, flag repeats, coordinate
+## lengths and component references. A child-first traversal detects cycles
+## and bounds the depth, expanded point count and work per glyph.
 TableGlyfPoints := {
 	glyf : List(U8),
 	hmtx : List(U8),
@@ -99,8 +91,8 @@ TableGlyfPoints := {
 	work_limit : U64
 	work_limit = 16777216
 
-	# Large enough that no sum below overflows, small enough to exceed every
-	# limit.
+	# Cap partial sums above every work limit so adding the next child
+	# cannot overflow, even when a composite reuses the same child.
 	saturated : U64
 	saturated = 0x10000000000
 

@@ -24,12 +24,12 @@ import Sorted
 ## character or group. A subtable whose fields do not fit, or whose
 ## segments or groups are out of order or overlap, is a bad table.
 ##
-## Before choosing, the whole table is checked exactly as OTS 9.3.0 checks
-## it (`check`), so a font reads exactly when a browser accepts its map.
-## In particular a format 4, 12 or 13 subtable that names a glyph at or
-## past `maxp`'s glyph count refuses the font, as OTS refuses it. Formats
-## OTS does not check (0 outside the Macintosh Roman map, 6 and 10) may
-## still name such glyphs; a lookup treats them as missing.
+## Before choosing, `check` applies the OTS 9.3.0 checks to all eligible
+## records. For formats 4, 12 and 13 it rejects glyph ids at or above
+## the glyph count in `maxp`. For format 4 glyph arrays, OTS checks the
+## stored id before adding the delta. A lookup treats an out-of-range
+## result as missing, including in formats OTS skips (6, 10 and format 0
+## outside the Macintosh Roman map).
 ##
 ## Why an index rather than reading the subtable in place: on the
 ## `scripts/bench.py --ops cmap` sweeps (every BMP code point against Inter,

@@ -1,0 +1,30 @@
+= roc-font 0.3.0
+
+The public API is unchanged from 0.2.2. Two fixes affect how
+`Font.from_bytes` handles damaged layout tables.
+
+* Both strict and lenient reads now reject a font if a GPOS extension
+  lookup uses an invalid format or mixes positioning types.
+* When a script, feature, lookup list or language system points outside
+  its layout table, the diagnostic identifies the field containing the
+  bad offset. This gives you a location to inspect in the file.
+
+Release CI now tests the same package bundle on the latest Roc nightly
+and the latest stable Roc release. The contributor suite uses roc-star
+0.10.0 to check shaping results, integer bounds and memory growth.
+
+== Use this release
+
+[source,roc]
+----
+app [main!] {
+	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	font: "{package-url}",
+}
+
+import font.Font
+----
+
+The release includes the package bundle, examples, API reference and PDF
+manual. The Compilers section records the nightly used to build and test
+them.

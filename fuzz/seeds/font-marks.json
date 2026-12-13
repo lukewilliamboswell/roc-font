@@ -2,6 +2,14 @@
   "about": "The first byte selects mark lookup type 4 through 6 by remainder modulo 3. Bit 2 wraps the lookup in an extension. The next bytes select signed anchor coordinates and repeat count. ff selects the real David Libre font with a feature setting and UTF-8 text.",
   "seeds": [
     {
+      "why": "A full run of 64 mark stacks at the signed anchor extremes",
+      "parts": [
+        {
+          "hex": "02 00 ff 3f"
+        }
+      ]
+    },
+    {
       "why": "Type 4 with a signed offset",
       "parts": [
         {

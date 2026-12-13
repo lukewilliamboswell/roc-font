@@ -9,9 +9,11 @@ import star.Model
 ## stages visible. The recipe rows agree with HarfBuzz 14.6.0 on a separate
 ## FontTools face carrying the same OpenType rules.
 Indic := {}.{
+	search_target = Model.explore_exact_target(search)
+
 	check : {} -> Bool
 	check = |_| {
-		report = Model.explore(machine(3), Model.Options.{ depth: 5, key: |state| state })
+		report = Model.explore(search.machine, { depth: search.depth, key: |state| state })
 		if (report.verdict, report.states, report.steps, report.depth, report.reached.len()) != (Holds(Exhausted), 3645, 3644, 4, 6) {
 			crash "${Model.explain(report)} ${Str.inspect(report.verdict)}"
 		}
@@ -223,4 +225,13 @@ growth! = |bytes| {
 		$previous = Some(used)
 	}
 	Fuzz.keep
+}
+
+search = Model.ExploreExactTarget.{
+	name: "indic-syllables-exhaustive",
+	machine: machine(3),
+	depth: 5,
+	show_state: Str.inspect,
+	show_event: Str.inspect,
+	paired_target_name: "indic-syllables",
 }

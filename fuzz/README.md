@@ -5,7 +5,7 @@ targets. `seeds/<target>.json` holds reviewed starting inputs, each with the
 reason it is there; `dictionaries/font.dict` holds font tags, signatures and
 edge values for mutation, and `dictionaries/narrow.dict` choice bytes for the
 narrow targets. `scripts/run_fuzz.py` adds every real font found in
-`tests/fonts/` and `tests/corpus/` as a further seed of the targets that read
+`package/fonts/`, `tests/fonts/` and `tests/corpus/` as a further seed of the targets that read
 whole fonts.
 
 The reader, shaping and variation targets share three executables built
@@ -17,11 +17,13 @@ suites and target contracts.
 `font-read` and `font-shape` exercise the whole pipeline. Narrow targets
 exercise one feature and check allocation growth where it applies.
 Suites import the shipped bundle and share the test-only byte builders in
-`tests/support/main.roc`. The spec models have their own suite in `spec/`.
+`tests/support/main.roc`. The suite in `spec/` combines certified integer proofs, bounded model
+searches and native fuzz targets.
 
 Run every target briefly with the latest Roc nightly:
 
 ```sh
+blueprint run spec-smoke
 python3 scripts/run_fuzz.py smoke
 ```
 

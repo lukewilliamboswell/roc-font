@@ -20,7 +20,13 @@ MathLocations := {}.{
 
 Location : [Home, Weight, Width, Both, Half]
 
-World : { font : Font, location : Location }
+# The choices determine the prepared data. Compare the observed coordinates
+# too, so a stale location on a return path is a key collision.
+World := { font : Font, location : Location }.{
+	is_eq : World, World -> Bool
+	is_eq = |left, right| left.location == right.location
+		and Font.coordinates(left.font) == Font.coordinates(right.font)
+}
 
 math_kern : List(I64), List(I64), U64 -> List(U8)
 math_kern = |heights, values, first_row| {
@@ -86,9 +92,9 @@ agrees = |world| {
 
 machine : Model.Machine(World, Location)
 machine = {
-	init: { font: fixture, location: Home },
+	init: World.{ font: fixture, location: Home },
 	enabled: |_| [Home, Weight, Width, Both, Half],
-	step: |world, location| { font: Font.at(world.font, settings(location)), location },
+	step: |world, location| World.{ font: Font.at(world.font, settings(location)), location },
 	rules: [
 		Model.always("each corner retains its height and value slots at the selected location", agrees),
 		Model.step_sometimes("omitting width breaks the bottom-left tie", |{ before, event, after: _ }| before.location == Both and event == Weight),

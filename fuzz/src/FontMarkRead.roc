@@ -1,3 +1,4 @@
+import FontRead
 import font.Font
 import star.Fuzz
 import star.Star
@@ -25,19 +26,30 @@ test! = |bytes| {
 			2 => BadAnchor
 			_ => ShortAnchor
 		}
-		valid = MarkFixture.bytes(kind, extended, x, y, count, Valid)
-		ok = read(valid)
-		if !Font.dropped(ok).is_empty() {
-			crash "a valid attachment recipe reported damaged tables"
+		measure! = |rows, labels| {
+			valid = MarkFixture.bytes(kind, extended, x, y, rows, Valid)
+			clean = Star.measure!(labels.clean, || read(valid))
+			font = clean.value
+			tag = if (kind == 6) "mkmk" else "mark"
+			if !Font.dropped(font).is_empty() or Font.features(font) != [tag] or Font.glyph_count(font).to_u64() != rows + 4 {
+				crash "a valid mark font lost its feature or anchor rows"
+			}
+			Star.expect_no_leaks!(|| Font.from_bytes(valid, Font.ReadOptions.{ strict: True }))
+			damaged = MarkFixture.bytes(kind, extended, x, y, rows, fault)
+			rejected = Star.measure!(labels.damaged, || Font.from_bytes(damaged, Font.ReadOptions.{}))
+			strict = Font.from_bytes(damaged, Font.ReadOptions.{ strict: True })
+			span = FontRead.table_span(damaged, "GPOS")
+			match (rejected.value, strict) {
+				(Err([BadTable({ table: "GPOS", offset: a })]), Err([BadTable({ table: "GPOS", offset: b })])) if a == b and a.to_u64() >= span.start and a.to_u64() < span.end => {}
+				_ => crash "both modes must locate ${Str.inspect(fault)} inside GPOS"
+			}
+			Star.expect_no_leaks!(|| Font.from_bytes(damaged, Font.ReadOptions.{}))
+			{ clean: clean.stats, damaged: rejected.stats }
 		}
-		Star.expect_no_leaks!(|| Font.from_bytes(valid, Font.ReadOptions.{ strict: True }))
-		damaged = MarkFixture.bytes(kind, extended, x, y, count, fault)
-		lenient = Font.from_bytes(damaged, Font.ReadOptions.{})
-		strict = Font.from_bytes(damaged, Font.ReadOptions.{ strict: True })
-		match (lenient, strict) {
-			(Err([BadTable({ table: "GPOS", offset: a })]), Err([BadTable({ table: "GPOS", offset: b })])) if a == b => {}
-			_ => crash "reading failed to report damaged mark positioning"
-		}
+		small = measure!((count + 7) // 8, { clean: "small-read", damaged: "small-damaged" })
+		large = measure!(count, { clean: "large-read", damaged: "large-damaged" })
+		FontRead.check_read_cost!("mark rows", { small: small.clean, large: large.clean })
+		FontRead.check_read_cost!("damaged mark rows", { small: small.damaged, large: large.damaged })
 	}
 	Fuzz.keep
 }
@@ -50,7 +62,7 @@ read = |bytes| match Font.from_bytes(bytes, Font.ReadOptions.{ strict: True }) {
 
 FontMarkRead := {}.{
 	target = Fuzz.target_with!({
-		examples: [],
+		examples: [Fuzz.example({ name: "truncated-extension-anchor", revision: "1", make: || [0x1D, 0xFF, 0, 0xFF] })],
 		name: "font-mark-read",
 		generator: Fuzz.raw_bytes,
 		test!,

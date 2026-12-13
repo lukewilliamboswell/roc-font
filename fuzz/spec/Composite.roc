@@ -20,7 +20,13 @@ Location : [Below, Default, Half, Peak]
 
 Action : [Reverse, ToggleOffset, ToggleA, ToggleB, At(Location)]
 
-World : { components : Components, location : Location, font : Try(Font, List(Font.Problem)) }
+# The choices determine the prepared data. Compare the observed coordinates
+# too, so a stale location on a return path is a key collision.
+World := { components : Components, location : Location, font : Try(Font, List(Font.Problem)) }.{
+	is_eq : World, World -> Bool
+	is_eq = |left, right| left.components == right.components and left.location == right.location
+		and left.font.map_ok(Font.coordinates) == right.font.map_ok(Font.coordinates)
+}
 
 locations : List(Location)
 locations = [Below, Default, Half, Peak]
@@ -94,7 +100,7 @@ fixture = |c| {
 }
 
 load : Components, Location -> World
-load = |components, location| {
+load = |components, location| World.{
 	components,
 	location,
 	font: Font.from_bytes(fixture(components), Font.ReadOptions.{ strict: True }).map_ok(|font| Font.at(font, variation(location))),

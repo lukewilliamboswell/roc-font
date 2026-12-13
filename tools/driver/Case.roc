@@ -234,7 +234,7 @@ Case :: {}.{
 
 	## A feature range's end: `*` for the end of the text, or a decimal.
 	feature_end : Str -> Try(U64, {})
-	feature_end = |text| if (text == "*") Ok(18_446_744_073_709_551_615) else Case.decimal_digits(text)
+	feature_end = |text| if (text == "*") Ok(U64.highest) else Case.decimal_digits(text)
 
 	## `Font.Variation.weight` from a flag value: a CSS weight name or a
 	## decimal integer 0-65535.
@@ -285,7 +285,7 @@ Case :: {}.{
 			Err(_) => (body, "", False)
 		}
 		fraction_digits = fraction.to_utf8()
-		ok = (!has_point or !fraction_digits.is_empty()) and fraction_digits.len() <= 18 and whole.to_utf8().len() <= 10
+		ok = (!has_point or !fraction_digits.is_empty()) and fraction_digits.len() <= 18 and whole.count_utf8_bytes() <= 10
 		match (Case.decimal_digits(whole), Case.decimal_digits_or_empty(fraction)) {
 			(Ok(w), Ok(f)) if ok => {
 				var $scale = 1.I128
@@ -302,17 +302,19 @@ Case :: {}.{
 	## Decimal digits (at least one, at most 18) as a number.
 	decimal_digits : Str -> Try(U64, {})
 	decimal_digits = |text| {
-		digits = text.to_utf8()
-		var $value = 0.U64
-		var $ok = !digits.is_empty() and digits.len() <= 18
-		for b in digits {
-			if b >= '0' and b <= '9' {
-				$value = $value * 10 + (b - '0').to_u64()
-			} else {
-				$ok = False
-			}
+		# Reject long fields before multiplication. Even a rejected input
+		# must fit the accumulator at every step.
+		if text.is_empty() or text.count_utf8_bytes() > 18 {
+			return Err({})
 		}
-		if ($ok) Ok($value) else Err({})
+		var $value = 0.U64
+		for byte in text.to_utf8() {
+			if byte < '0' or byte > '9' {
+				return Err({})
+			}
+			$value = $value * 10 + (byte - '0').to_u64()
+		}
+		Ok($value)
 	}
 
 	decimal_digits_or_empty : Str -> Try(U64, {})
@@ -343,18 +345,10 @@ Case :: {}.{
 		}
 
 	decimal : Str -> Try(U64, [BadNumber])
-	decimal = |text| {
-		digits = text.to_utf8()
-		var $value = 0.U64
-		var $ok = !digits.is_empty() and digits.len() <= 9
-		for b in digits {
-			if b >= '0' and b <= '9' {
-				$value = $value * 10 + (b - '0').to_u64()
-			} else {
-				$ok = False
-			}
-		}
-		if ($ok) Ok($value) else Err(BadNumber)
+	decimal = |text| if text.count_utf8_bytes() > 9 {
+		Err(BadNumber)
+	} else {
+		Case.decimal_digits(text).map_err(|_| BadNumber)
 	}
 
 	## Code points from the request field: lower- or upper-case hexadecimal
@@ -389,29 +383,23 @@ Case :: {}.{
 	## One to `most` hexadecimal digits, either case, as a number.
 	hex_digits : Str, U64 -> Try(U64, {})
 	hex_digits = |word, most| {
-		digits = word.to_utf8()
-		var $value = 0.U64
-		var $ok = !digits.is_empty() and digits.len().to_u64() <= most
-		for b in digits {
-			d = if b >= '0' and b <= '9' {
-				Ok((b - '0').to_u64())
-			} else if b >= 'a' and b <= 'f' {
-				Ok((b - 'a').to_u64() + 10)
-			} else if b >= 'A' and b <= 'F' {
-				Ok((b - 'A').to_u64() + 10)
-			} else {
-				Err({})
-			}
-			match d {
-				Ok(v) => {
-					$value = $value * 16 + v
-				}
-				Err(_) => {
-					$ok = False
-				}
-			}
+		if word.is_empty() or word.count_utf8_bytes() > most or most > 16 {
+			return Err({})
 		}
-		if ($ok) Ok($value) else Err({})
+		var $value = 0.U64
+		for byte in word.to_utf8() {
+			digit = if byte >= '0' and byte <= '9' {
+				(byte - '0').to_u64()
+			} else if byte >= 'a' and byte <= 'f' {
+				(byte - 'a').to_u64() + 10
+			} else if byte >= 'A' and byte <= 'F' {
+				(byte - 'A').to_u64() + 10
+			} else {
+				return Err({})
+			}
+			$value = $value * 16 + digit
+		}
+		Ok($value)
 	}
 
 	## The UTF-8 byte offset of each scalar, followed by the total length, so
@@ -508,29 +496,73 @@ Case :: {}.{
 plain : Case.Settings
 plain = { clusters: True, positions: True, advances: True, show_flags: False, utf8: False, font_size: 0 }
 
+## Shape requests preserve supplementary scalars and UTF-8 clusters.
 expect Case.request("inter/a\tf.ttf\tshape\t41,1f600\tutf8-clusters") == Ok({ tag: "inter/a", font: "f.ttf", kind: Shape, scalars: [0x41, 0x1F600], settings: { ..plain, utf8: True }, face: 0, location: Regular, shaping: Case.default_shaping })
+
+## Reading needs no scalar input.
 expect Case.request("reading/x\tf.ttf\tread\t\t") == Ok({ tag: "reading/x", font: "f.ttf", kind: Read, scalars: [], settings: plain, face: 0, location: Regular, shaping: Case.default_shaping })
+
+## Width requests decode hexadecimal scalars.
 expect Case.request("w\tf.ttf\twidth\t48,49\t") == Ok({ tag: "w", font: "f.ttf", kind: Width, scalars: [0x48, 0x49], settings: plain, face: 0, location: Regular, shaping: Case.default_shaping })
+
+## Output flags and font size override their defaults independently.
 expect Case.request("t\tf.ttf\tshape\t41\tno-clusters,no-advances,show-flags,font-size=1000") == Ok({ tag: "t", font: "f.ttf", kind: Shape, scalars: [0x41], settings: { ..plain, clusters: False, advances: False, show_flags: True, font_size: 1000 }, face: 0, location: Regular, shaping: Case.default_shaping })
+
+## A missing field identifies the request.
 expect Case.request("t\tf.ttf\tshape\t41") == Err(Malformed({ tag: "t", why: "fields" }))
+
+## Reject an unknown operation.
 expect Case.request("t\tf.ttf\tdraw\t41\t") == Err(Malformed({ tag: "t", why: "kind" }))
+
+## A surrogate cannot appear in the scalar list.
 expect Case.request("t\tf.ttf\tshape\td800\t") == Err(Malformed({ tag: "t", why: "code-points" }))
+
+## Report the unknown flag verbatim.
 expect Case.request("t\tf.ttf\tshape\t41\tbold") == Err(Malformed({ tag: "t", why: "flag-bold" }))
+
+## Reject an empty font path.
 expect Case.request("t\t\tshape\t41\t") == Err(Malformed({ tag: "t", why: "empty-field" }))
+
+## Hexadecimal scalars accept upper case digits.
 expect Case.parse_scalars("41,1F600") == Ok([0x41, 0x1F600])
+
+## An empty text has no scalars.
 expect Case.parse_scalars("") == Ok([])
+
+## Reject a missing scalar between commas.
 expect Case.parse_scalars("41,,42") == Err(BadUnicodes)
+
+## Reject the first value above the Unicode range.
 expect Case.parse_scalars("110000") == Err(BadUnicodes)
+
+## Reject a prefixed scalar.
 expect Case.parse_scalars("U+0041") == Err(BadUnicodes)
+
+## Font size must be positive.
 expect Case.flags("font-size=0") == Err("font-size=0")
+
+## A coordinate query takes no glyph list.
 expect Case.request("t\tf.ttf\tcoords\t41\t") == Err(Malformed({ tag: "t", why: "items" }))
+
+## Reject a non-hexadecimal glyph.
 expect Case.request("t\tf.ttf\tadvances\t0,zz\t") == Err(Malformed({ tag: "t", why: "items" }))
+
+## Metrics use the selected collection face.
 expect Case.request("t\tf.ttf\tmetrics\t\tface=2") == Ok({ tag: "t", font: "f.ttf", kind: Metrics, scalars: [], settings: plain, face: 2, location: Regular, shaping: Case.default_shaping })
+
+## Advance queries preserve the full unsigned glyph range.
 expect Case.request("t\tf.ttf\tadvances\t0,1c8,ffffffff\t") == Ok({ tag: "t", font: "f.ttf", kind: Advances(Listed([0, 456, 0xFFFFFFFF])), scalars: [], settings: plain, face: 0, location: Regular, shaping: Case.default_shaping })
+
+## Extent queries can select every glyph at a named instance.
 expect Case.request("t\tf.ttf\textents\tall\tinstance=8") == Ok({ tag: "t", font: "f.ttf", kind: Extents(All), scalars: [], settings: plain, face: 0, location: Instance(8), shaping: Case.default_shaping })
+
+## An empty glyph list selects no glyphs.
 expect Case.glyph_ids("") == Ok(Listed([]))
+
+## Reject the first glyph above U32.
 expect Case.glyph_ids("100000000") == Err(BadGlyphs)
 
+## Parse named and numeric variation settings and preserve repeated axes.
 expect {
 	at = |v| Ok({ settings: plain, face: 0, location: At(v), shaping: Case.default_shaping })
 	base = { weight: Regular, width: Normal, optical_size: FontDefault, axes: [] }
@@ -540,31 +572,65 @@ expect {
 		and Case.flags("axis=wght:700,axis=HV:-0.25,axis=wght:300.000000000000000001") == at({ ..base, axes: [{ tag: "wght", value: 700 }, { tag: "HV", value: -0.25 }, { tag: "wght", value: 300.000000000000000001 }] })
 }
 
+## A weight cannot follow an instance.
 expect Case.flags("instance=1,weight=Bold") == Err("weight=Bold")
+
+## An instance cannot follow a weight.
 expect Case.flags("weight=Bold,instance=1") == Err("instance=1")
+
+## Axis decimals need an integer part.
 expect Case.flags("axis=wght:.5") == Err("axis=wght:.5")
+
+## A decimal point needs a fractional part.
 expect Case.flags("axis=wght:1.") == Err("axis=wght:1.")
+
+## An axis needs a tag.
 expect Case.flags("axis=:1") == Err("axis=:1")
+
+## Reject a nineteenth fractional digit.
 expect Case.flags("axis=wght:1.0000000000000000001") == Err("axis=wght:1.0000000000000000001")
+
+## Reject an unknown named weight.
 expect Case.flags("weight=Heavy") == Err("weight=Heavy")
+
+## Weight must fit in U16.
 expect Case.flags("weight=65536") == Err("weight=65536")
+
+## Face indices must be numeric.
 expect Case.flags("face=x") == Err("face=x")
+
+## Parse a negative fraction.
 expect Case.dec("-0.5") == Ok(-0.5)
+
+## Parse a ten-digit integer.
 expect Case.dec("1000000000") == Ok(1000000000)
+
+## Advances retain negative values.
 expect Case.advances([1200, -3]) == "advances:1200,-3"
+
+## An empty advance list retains its prefix.
 expect Case.advances([]) == "advances:"
+
+## Serialise metrics in protocol order.
 expect Case.metrics({ ascent: 1984, descent: -494, line_gap: 0, cap_height: 1490, x_height: 1118, underline_position: -395, underline_thickness: 46, strikeout_position: 671, strikeout_thickness: 46 }) == "metrics:ascent=1984,descent=-494,line_gap=0,cap_height=1490,x_height=1118,underline_position=-395,underline_thickness=46,strikeout_position=671,strikeout_thickness=46"
+
+## Extent output distinguishes boxes from missing outlines.
 expect Case.extents([{ glyph: 0, box: Box({ x_min: 80, y_min: -104, x_max: 1120, y_max: 1478 }) }, { glyph: 3, box: Empty }]) == "extents:0=80,-104,1120,1478|3=empty"
+
+## UTF-8 offsets include the end after a four-byte scalar.
 expect Case.utf8_offsets([0x41, 0xE9, 0x20AC, 0x1F600]) == [0, 1, 3, 6, 10]
 
+## Show offsets and optional unsafe break flags.
 expect {
 	glyphs = [{ glyph: 2, cluster: 0, dx: 0, dy: 0, ax: 1273, ay: 0, unsafe_to_break: False }, { glyph: 456, cluster: 1, dx: -5, dy: 10, ax: 1273, ay: 7, unsafe_to_break: True }]
 	Case.serialize(plain, glyphs) == "[2=0+1273|456=1@-5,10+1273,7]"
 		and Case.serialize({ ..plain, show_flags: True }, glyphs) == "[2=0+1273|456=1@-5,10+1273,7#1]"
 }
 
+## An empty glyph run serialises as brackets.
 expect Case.serialize(plain, []) == "[]"
 
+## Hidden advances accumulate into subsequent offsets.
 expect {
 	# With no-clusters and no-advances (hb-shape --ned), offsets accumulate
 	# the advances, as hb_buffer_serialize does.
@@ -572,19 +638,45 @@ expect {
 	Case.serialize(s, [{ glyph: 1, cluster: 0, dx: 0, dy: 0, ax: 100, ay: 0, unsafe_to_break: False }, { glyph: 2, cluster: 1, dx: 0, dy: 0, ax: 50, ay: 0, unsafe_to_break: False }]) == "[1|2@100,0]"
 }
 
+## Widths include negative advances.
 expect Case.glyph_width([{ glyph: 1, cluster: 0, dx: 0, dy: 0, ax: 100, ay: 0, unsafe_to_break: False }, { glyph: 2, cluster: 1, dx: 0, dy: 0, ax: -30, ay: 0, unsafe_to_break: False }]) == "width:70"
+
+## An empty run has zero width.
 expect Case.glyph_width([]) == "width:0"
 
+## Parse script, language, direction, clusters and bounded and open features.
 expect {
 	parsed = Case.flags("utf8-clusters,direction=rtl,script=Arab,language=ar,cluster-level=1,feature=liga:0:0:*,feature=kern:2:3:5")
 	shaping = { script: "Arab", language: "ar", direction: RightToLeft, features: [{ tag: "liga", value: 0, start: 0, end: 18_446_744_073_709_551_615 }, { tag: "kern", value: 2, start: 3, end: 5 }], clusters: Characters }
 	parsed == Ok({ settings: { ..plain, utf8: True }, face: 0, location: Regular, shaping })
 }
 
+## Reject vertical direction.
 expect Case.flags("direction=ttb") == Err("direction=ttb")
+
+## Reject an unsupported cluster level.
 expect Case.flags("cluster-level=2") == Err("cluster-level=2")
+
+## An explicit script cannot be empty.
 expect Case.flags("script=") == Err("script=")
+
+## A feature needs both range endpoints.
 expect Case.flags("feature=liga:1:0") == Err("feature=liga:1:0")
+
+## A feature needs a tag.
 expect Case.flags("feature=:1:0:*") == Err("feature=:1:0:*")
+
+## A feature value must fit in U32.
 expect Case.flags("feature=liga:4294967296:0:*") == Err("feature=liga:4294967296:0:*")
+
+## A feature value must be numeric.
 expect Case.flags("feature=liga:on:0:*") == Err("feature=liga:on:0:*")
+
+## Reject numbers wider than the protocol before accumulating them in a U64.
+expect Case.flags("face=18446744073709551616") == Err("face=18446744073709551616")
+
+## A feature value longer than a U64 is still a malformed flag.
+expect Case.flags("feature=liga:18446744073709551616:0:*") == Err("feature=liga:18446744073709551616:0:*")
+
+## A glyph id can have at most eight hexadecimal digits.
+expect Case.glyph_ids("10000000000000000") == Err(BadGlyphs)

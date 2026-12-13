@@ -1,3 +1,4 @@
+import FontVar
 import "../../tests/fonts/math/math-precise-variable.ttf" as precise_file : List(U8)
 import "../../tests/fonts/math/math-constant-variable.ttf" as constant_file : List(U8)
 import star.Fuzz
@@ -7,36 +8,69 @@ import build.FontBuild
 import "../../tests/fonts/math/NotoSansMath-Regular.ttf" as noto_file : List(U8)
 import "../../tests/fonts/math/math-variable.ttf" as variable_file : List(U8)
 
-## Narrow MATH target: generated fonts at 8, 64 and 256 covered glyphs
-## have only constants, corrections, accents, corner kern tables, coverage
-## formats 1/2, extended shapes and glyph constructions. Other font facts
-## stay fixed. Reading allocations grow linearly; querying one glyph is
-## constant in font size. Query lists are finite, input-aligned where the
-## format defines order, and deterministic. Corrupted real-font seeds and
-## arbitrary inputs must either report problems or retain total queries.
-## No equation layout, text shaping, rasterization or system fonts.
+## Check glyph-specific values, corner thresholds and stretch assemblies
+## in both coverage formats at 8, 64 and 256 glyphs. Measure reading and
+## querying separately. The same input selects a precise variation and
+## mutates a real or generated font for independent repeat reads.
 test! : List(U8) => Fuzz.Outcome
 test! = |bytes| {
 	choice = (bytes.first() ?? 0).to_u64()
 	delta = (bytes.get(1) ?? 0).to_i64() - 128
-	small_bytes = generated(8, choice, delta)
-	middle_bytes = generated(64, choice, delta)
-	large_bytes = generated(256, choice, delta)
-	small = check_generated(small_bytes, 8, delta)
-	middle = check_generated(middle_bytes, 64, delta)
-	large = check_generated(large_bytes, 256, delta)
+	check_variation({ constant: choice % 4 == 3, third: delta + 128 })
+	options = { choice, delta }
+	small_bytes = generated(8, options)
+	middle_bytes = generated(64, options)
+	large_bytes = generated(256, options)
+	small = check_generated(small_bytes, { count: 8, delta })
+	middle = check_generated(middle_bytes, { count: 64, delta })
+	large = check_generated(large_bytes, { count: 256, delta })
 	a = Star.measure!("a", || Font.from_bytes(small_bytes, Font.ReadOptions.{}))
 	b = Star.measure!("b", || Font.from_bytes(middle_bytes, Font.ReadOptions.{}))
 	c = Star.measure!("c", || Font.from_bytes(large_bytes, Font.ReadOptions.{}))
-	if (b.stats.allocs + b.stats.reallocs) > 10 * (a.stats.allocs + a.stats.reallocs) + 128 or (c.stats.allocs + c.stats.reallocs) > 5 * (b.stats.allocs + b.stats.reallocs) + 128 {
-		crash "MATH reading allocations grew faster than the generated table sizes"
-	}
+	# Each extra glyph adds a metric and a box. Allow 24 bytes per glyph.
+	FontVar.check_growth(
+		"MATH read 8..64",
+		{
+			small: a.stats,
+			large: b.stats,
+			call_factor: 10,
+			extra_calls: 128,
+			extra_bytes: 24 * (64 - 8),
+		},
+	)
+	FontVar.check_growth(
+		"MATH read 64..256",
+		{
+			small: b.stats,
+			large: c.stats,
+			call_factor: 5,
+			extra_calls: 128,
+			extra_bytes: 24 * (256 - 64),
+		},
+	)
 	qa = Star.measure!("qa", || query(small, 1))
 	qb = Star.measure!("qb", || query(middle, 1))
 	qc = Star.measure!("qc", || query(large, 1))
-	if (qb.stats.allocs + qb.stats.reallocs) > (qa.stats.allocs + qa.stats.reallocs) + 2 or (qc.stats.allocs + qc.stats.reallocs) > (qa.stats.allocs + qa.stats.reallocs) + 2 {
-		crash "one MATH glyph query allocates with unrelated glyph count"
-	}
+	FontVar.check_growth(
+		"MATH query 8..64",
+		{
+			small: qa.stats,
+			large: qb.stats,
+			call_factor: 1,
+			extra_calls: 2,
+			extra_bytes: 0,
+		},
+	)
+	FontVar.check_growth(
+		"MATH query 8..256",
+		{
+			small: qa.stats,
+			large: qc.stats,
+			call_factor: 1,
+			extra_calls: 2,
+			extra_bytes: 0,
+		},
+	)
 	Star.expect_no_leaks!(|| Font.from_bytes(large_bytes, Font.ReadOptions.{}))
 	Star.expect_no_leaks!(|| query(large, 1))
 	candidate = if bytes.take_first(4) == [0, 1, 0, 0] or bytes.take_first(4) == "OTTO".to_utf8() or bytes.take_first(4) == "ttcf".to_utf8() {
@@ -86,6 +120,39 @@ test! = |bytes| {
 	Fuzz.keep
 }
 
+# Both fixtures have 32 columns of signed 32-bit extremes, which round
+# to ±2^31 in binary32. The three ramp weights multiply to third / 2^42.
+# The constant fixture instead gives every column weight one, even at home.
+check_variation : { constant : Bool, third : I64 } -> {}
+check_variation = |{ constant, third }| {
+	bytes = if (constant) constant_file else precise_file
+	font = Font.from_bytes(bytes, Font.ReadOptions.{ strict: True }) ?? crash "invalid MATH variation fixture"
+	axes = [
+		{ tag: "wght", value: 1.Dec },
+		{ tag: "AX02", value: 1.Dec },
+		{ tag: "AX03", value: Dec.from_attos(third.to_i128() * 1_000_000_000_000_000_000) },
+	]
+	place = if (constant) Font.Variation.{ weight: Weight(0) } else Font.Variation.{ axes }
+	moved = Font.at(font, place)
+	# A negative half rounds towards zero. A positive half rounds up.
+	rise = if (constant) 68_719_476_736.I64 else (third + 32) // 64
+	fall = if (constant) -68_719_476_736.I64 else -((third + 31) // 64)
+	match Font.math_constants(moved) {
+		Present(c) if c.axis_height == 250 + rise => {}
+		_ => crash "wrong MATH axis height at ${Str.inspect(place)}"
+	}
+	if Font.math_italic_correction(moved, 1) != Present(12 + fall) or Font.math_top_accent_attachment(moved, 1) != Present(240 + rise) or Font.math_kern(moved, 1, TopRight, -101) != 10 + rise {
+		crash "wrong signed MATH glyph corrections at ${Str.inspect(place)}"
+	}
+	match Font.math_assembly(moved, 1, Vertical) {
+		Present(assembly) if assembly.italic_correction == 30 + fall => {}
+		_ => crash "wrong MATH assembly correction at ${Str.inspect(place)}"
+	}
+}
+
+sample_heights : List(I64)
+sample_heights = [-2147483648, -100, 0, 100, 2147483647]
+
 query : Font, U32 -> { constants : [Present(Font.MathConstants), Absent], italic : [Present(I64), Absent], accent : [Present(I64), Absent], extended : Bool, kern : List(I64), tables : List(Font.MathKernTable), variants : List(Font.MathVariant), assemblies : List([Present(Font.MathAssembly), Absent]) }
 query = |font, g| {
 	result = {
@@ -93,7 +160,7 @@ query = |font, g| {
 		italic: Font.math_italic_correction(font, g),
 		accent: Font.math_top_accent_attachment(font, g),
 		extended: Font.math_extended_shape(font, g),
-		kern: [TopRight, TopLeft, BottomRight, BottomLeft].join_map(|corner| [-2147483648.I64, -100, 0, 100, 2147483647].map(|height| Font.math_kern(font, g, corner, height))),
+		kern: [TopRight, TopLeft, BottomRight, BottomLeft].join_map(|corner| sample_heights.map(|height| Font.math_kern(font, g, corner, height))),
 		tables: [TopRight, TopLeft, BottomRight, BottomLeft].map(|corner| Font.math_kern_table(font, g, corner)),
 		variants: [Horizontal, Vertical].join_map(|direction| Font.math_variants(font, g, direction)),
 		assemblies: [Horizontal, Vertical].map(|direction| Font.math_assembly(font, g, direction)),
@@ -103,8 +170,23 @@ query = |font, g| {
 		if (table.values.is_empty() and !table.heights.is_empty()) or (!table.values.is_empty() and table.values.len() != table.heights.len() + 1) {
 			crash "MATH kern thresholds and values disagree"
 		}
-		for j in 0..<5 {
-			value = result.kern.get(5 * i + j) ?? crash "five samples per corner are always returned"
+		# Variation devices can change threshold order. For strictly
+		# increasing heights a linear count determines the exact slot.
+		var $ordered = True
+		var $previous = -9223372036854775808.I64
+		for threshold in table.heights {
+			$ordered = $ordered and threshold > $previous
+			$previous = threshold
+		}
+		for j in 0..<sample_heights.len() {
+			value = result.kern.get(sample_heights.len() * i + j) ?? crash "missing corner sample"
+			if $ordered and !table.values.is_empty() {
+				height = sample_heights.get(j) ?? crash "missing sample height"
+				slot = table.heights.fold(0, |index, limit| if (height >= limit) index + 1 else index)
+				if table.values.get(slot) != Ok(value) {
+					crash "MATH kern at ${height.to_str()} chose the wrong interval"
+				}
+			}
 			if (table.values.is_empty() and value != 0) or (!table.values.is_empty() and !table.values.contains(value)) {
 				crash "MATH kern query did not select a stored value"
 			}
@@ -130,8 +212,8 @@ query = |font, g| {
 	result
 }
 
-check_generated : List(U8), U64, I64 -> Font
-check_generated = |bytes, n, delta| {
+check_generated : List(U8), { count : U64, delta : I64 } -> Font
+check_generated = |bytes, { count, delta }| {
 	font = match Font.from_bytes(bytes, Font.ReadOptions.{ strict: True }) {
 		Ok(ready) => ready
 		Err(ps) => crash "valid generated MATH font rejected: ${Str.inspect(ps)}"
@@ -139,8 +221,16 @@ check_generated = |bytes, n, delta| {
 	if !Font.has_math(font) {
 		crash "generated MATH disappeared"
 	}
-	for glyph in [1.U32, n.to_u32_wrap()] {
-		if Font.math_italic_correction(font, glyph) != Present(delta) or Font.math_top_accent_attachment(font, glyph) != Present(200) or !Font.math_extended_shape(font, glyph) {
+	match Font.math_constants(font) {
+		Present(c) if c.script_percent_scale_down == 80 and c.script_script_percent_scale_down == 60 and c.radical_degree_bottom_raise_percent == 65 => {}
+		_ => crash "wrong generated MATH constants"
+	}
+	if Font.math_min_connector_overlap(font) != 20 {
+		crash "wrong minimum connector overlap"
+	}
+	for glyph in [1.U32, (count // 2).to_u32_wrap(), count.to_u32_wrap()] {
+		offset = glyph.to_i64() - 1
+		if Font.math_italic_correction(font, glyph) != Present(delta + offset) or Font.math_top_accent_attachment(font, glyph) != Present(200 - offset) or !Font.math_extended_shape(font, glyph) {
 			crash "generated glyph facts changed"
 		}
 		if Font.math_kern_table(font, glyph, TopRight) != { heights: [-100, 100], values: [-10, 0, 10] } {
@@ -149,36 +239,48 @@ check_generated = |bytes, n, delta| {
 		if [-101.I64, -100, 99, 100].map(|h| Font.math_kern(font, glyph, TopRight, h)) != [-10, 0, 0, 10] {
 			crash "MATH threshold equality changed"
 		}
+		if [delta - 1, delta, delta + 1].map(|h| Font.math_kern(font, glyph, BottomLeft, h)) != [11, 22, 33] {
+			crash "duplicate MATH thresholds selected the wrong interval"
+		}
 		for direction in [Horizontal, Vertical] {
-			if Font.math_variants(font, glyph, direction) != [{ glyph: 1, advance: 700 }, { glyph: 2, advance: 1100 }] {
+			first = if (direction == Vertical) 700 else 750
+			if Font.math_variants(font, glyph, direction) != [{ glyph: 1, advance: first }, { glyph: 2, advance: 1100 }] {
 				crash "MATH variants changed order"
 			}
-			match Font.math_assembly(font, glyph, direction) {
-				Present(a) if a.parts.len() == 3 => {}
-				_ => crash "MATH assembly parts changed"
+			expected = {
+				italic_correction: delta,
+				parts: [
+					{ glyph: 1, start_connector: 0, end_connector: 100, full_advance: 400, extender: False },
+					{ glyph: 2, start_connector: 100, end_connector: 100, full_advance: 200, extender: True },
+					{ glyph: 3, start_connector: 100, end_connector: 0, full_advance: 400, extender: False },
+				],
+			}
+			if Font.math_assembly(font, glyph, direction) != Present(expected) {
+				crash "MATH assembly parts changed"
 			}
 		}
 	}
-	if Font.math_italic_correction(font, (n + 1).to_u32_wrap()) != Absent or Font.math_kern(font, 4294967295, BottomLeft, 0) != 0 {
+	if Font.math_italic_correction(font, (count + 1).to_u32_wrap()) != Absent or Font.math_kern(font, 4294967295, BottomLeft, 0) != 0 {
 		crash "past-font MATH query isn't absent"
 	}
 	font
 }
 
 # Original bytes, built wholly in the test-only FontBuild package.
-generated : U64, U64, I64 -> List(U8)
-generated = |n, choice, delta| {
+generated : U64, { choice : U64, delta : I64 } -> List(U8)
+generated = |n, { choice, delta }| {
 	glyphs = FontBuild.counting(n).map(|i| i + 1)
 	coverage = if (choice % 2 == 0) FontBuild.coverage1(glyphs) else FontBuild.coverage2([{ first: 1, last: n, index: 0 }])
 	constants = FontBuild.pack([I16(80), I16(60), U16(0), U16(0)].concat(List.repeat(Raw([0, 0, 0, 0]), 51)).append(I16(65)))
-	italics = FontBuild.pack([Ref(coverage), U16(n)].concat(List.repeat(Raw(FontBuild.i16(delta).concat([0, 0])), n)))
-	accents = FontBuild.pack([Ref(coverage), U16(n)].concat(List.repeat(Raw([0, 200, 0, 0]), n)))
+	italics = FontBuild.pack([Ref(coverage), U16(n)].concat(glyphs.join_map(|g| [I16(delta + g.to_i64_wrap() - 1), U16(0)])))
+	accents = FontBuild.pack([Ref(coverage), U16(n)].concat(glyphs.join_map(|g| [I16(201 - g.to_i64_wrap()), U16(0)])))
 	kern = FontBuild.pack([U16(2), I16(-100), U16(0), I16(100), U16(0), I16(-10), U16(0), I16(0), U16(0), I16(10), U16(0)])
-	kern_info = FontBuild.pack([Ref(coverage), U16(n)].concat(glyphs.join_map(|_| [Ref(kern), U16(0), U16(0), U16(0)])))
+	tied = FontBuild.pack([U16(2), I16(delta), U16(0), I16(delta), U16(0), I16(11), U16(0), I16(22), U16(0), I16(33), U16(0)])
+	kern_info = FontBuild.pack([Ref(coverage), U16(n)].concat(glyphs.join_map(|_| [Ref(kern), U16(0), U16(0), Ref(tied)])))
 	info = FontBuild.pack([Ref(italics), Ref(accents), Ref(coverage), Ref(kern_info)])
 	parts = FontBuild.pack([I16(delta), U16(0), U16(3), U16(1), U16(0), U16(100), U16(400), U16(0), U16(2), U16(100), U16(100), U16(200), U16(1), U16(3), U16(100), U16(0), U16(400), U16(0)])
-	construction = FontBuild.pack([Ref(parts), U16(2), U16(1), U16(700), U16(2), U16(1100)])
-	variants = FontBuild.pack([U16(20), Ref(coverage), Ref(coverage), U16(n), U16(n)].concat(List.repeat(Ref(construction), 2 * n)))
+	construction = |first| FontBuild.pack([Ref(parts), U16(2), U16(1), U16(first), U16(2), U16(1100)])
+	variants = FontBuild.pack([U16(20), Ref(coverage), Ref(coverage), U16(n), U16(n)].concat(List.repeat(Ref(construction(700)), n)).concat(List.repeat(Ref(construction(750)), n)))
 	math = FontBuild.pack([U16(1), U16(0), Ref(constants), Ref(info), Ref(variants)])
 	FontBuild.file([
 		{ tag: "head", data: FontBuild.head(1000, False) },

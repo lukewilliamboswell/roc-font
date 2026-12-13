@@ -9,9 +9,11 @@ import star.Model
 # https://www.unicode.org/versions/Unicode18.0.0/
 # https://github.com/harfbuzz/harfbuzz/blob/14.6.0/src/hb-ot-shaper-arabic.cc
 Arabic := {}.{
+	search_target = Model.explore_exact_target(search)
+
 	check : {} -> Bool
 	check = |_| {
-		report = Model.explore(machine(3), Model.Options.{ depth: 5, key: |state| state })
+		report = Model.explore(search.machine, { depth: search.depth, key: |state| state })
 		if (report.verdict, report.states, report.steps, report.depth, report.reached.len()) != (Holds(Exhausted), 4145, 4144, 4, 5) {
 			crash "${Model.explain(report)} ${Str.inspect(report.verdict)}"
 		}
@@ -238,4 +240,13 @@ growth! = |bytes| {
 		$previous = Some(used)
 	}
 	Fuzz.keep
+}
+
+search = Model.ExploreExactTarget.{
+	name: "arabic-joining-exhaustive",
+	machine: machine(3),
+	depth: 5,
+	show_state: Str.inspect,
+	show_event: Str.inspect,
+	paired_target_name: "arabic-joining",
 }

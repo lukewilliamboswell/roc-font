@@ -4,65 +4,55 @@ Use issues for bugs and design discussion, and pull requests for changes.
 Say what behaviour changes, why, and how you checked it. Report a suspected
 vulnerability privately, as [SECURITY.md](SECURITY.md) describes.
 
-The working principles every change keeps (the package boundary, treating
-font bytes as hostile, totality, performance by construction, and what a
-change must verify) are in [AGENTS.md](AGENTS.md). Read it before your
-first change; it applies to people as much as to agents.
+Read [AGENTS.md](AGENTS.md) before your first change. It explains the
+package boundary, how to handle untrusted font bytes and which checks
+to run for each kind of change.
 
 ## What you need
 
-- **The latest Roc nightly.** Download it from
-  [roc-lang/nightlies](https://github.com/roc-lang/nightlies/releases)
-  and put its `roc` first on `PATH`. Nothing pins
-  the compiler: CI uses the latest nightly too, and the checks report which
-  compiler ran. They warn on a local debug build, because formatting and
-  code generation differ from a nightly's.
-- **Python 3.10 or later.** Independent oracle, fuzz-supervision, benchmark
-  and artifact-inspection harnesses use the standard library. Install `zstd`
-  too, or use Python 3.14, so the bundle inspection can decompress its archive.
-- **[Blueprint](https://github.com/lukewilliamboswell/roc-blueprint)
-  0.12.0**, to run the named tasks below as CI does, and to render the manual
-  with the renderer pinned in `Blueprint.lock`. No Nix is needed.
+Put the latest [Roc nightly](https://github.com/roc-lang/nightlies/releases)
+first on `PATH`. Install [Blueprint 0.15.0](https://github.com/lukewilliamboswell/roc-blueprint/releases/tag/0.15.0),
+Python 3.10 or later, Git and the usual Unix archive tools (`tar`, `zip`,
+`unzip`). Bundle inspection needs `zstd` with Python versions before 3.14.
+Blueprint runs without Nix on x86-64 Linux, ARM64 Linux and Apple Silicon macOS.
 
-Oracles (HarfBuzz through uharfbuzz, fontTools, FreeType, Chrome) are
-needed only to record new reference results. The full local allocation
-ratchet additionally uses pinned fontTools to generate adversarial fonts;
-run it with `tools/oracle/.venv/bin` first on `PATH` after the oracle setup
-in `docs/conformance.adoc`. CI smoke and cached conformance need no oracle
-libraries.
+Blueprint supplies Roc 0.1.0 as `roc-stable` for the scripts. The package
+and its consumers use the nightly on `PATH`. Leave `ROC` unset when running
+Blueprint. To format automation, run `blueprint run format-scripts`.
+Use bare `roc fmt` for package and consumer files.
 
-The check and example orchestration is executable Roc under `scripts/`, run
-by `roc-stable`, pinned to `nightly-2026-11-24-ff5e544` in Blueprint and each
-script header. Product code and consumers use bare `roc` on PATH. Blueprint
-keeps its configuration compiler separate; do not set `ROC` when invoking
-Blueprint to select a different product compiler. Direct harness commands
-accept `ROC` as before. Format scripts with `roc-stable fmt scripts/`.
+The recipes in [Blueprint.roc](Blueprint.roc) pin the script compiler,
+roc-policy, release-package and roc-docs. After changing a recipe, run
+`blueprint update` and compare the URLs, sizes and SHA-256 digests in
+`blueprint lock show --json` against the releases for all three systems.
+Commit the reviewed lock with the recipe. Keep each script's `roc:` header
+in step with `roc-stable`. Blueprint fetches basic-cli, roc-star and their
+dependencies from the content-addressed URLs in `RocPackages`.
 
-Release assembly keeps the package-specific asset inventory and archive
-construction in pinned Roc scripts. Archive testing uses the locked
-`release-package` utility from roc-automation tools-0.12.0. Python remains only for the
-loopback server, archive inspection, corpus/oracle tooling, and independent
-fuzz and benchmark harnesses; it does not select the repository check steps.
+CI and cached conformance need no oracle libraries. For the local allocation
+checks, put `tools/oracle/.venv/bin` first on `PATH` after the setup in
+[the conformance guide](docs/conformance.adoc). The benchmark harness uses
+the pinned fontTools and uharfbuzz versions to generate test fonts.
 
 ## Run the checks
 
-One command runs everything a pull request must pass:
+Run the same smoke check as CI from the checkout root.
 
 ```sh
-blueprint run check
+blueprint check
+blueprint run check -- --smoke
 ```
 
-It runs, in order and reporting each step: the compiler in use, `roc fmt
---check`, `roc check`, the tests on the dev backend, an example check,
-a native smoke run of every fuzz target (with `--smoke`, the two
-whole-pipeline targets only), the replay of recorded oracle
-results, the allocation ratchet, a check that `roc docs` shows exactly the
-public API, a check that the bundle holds only the pinned default fonts and licences,
-with no test modules or fuzz targets,
-and `git diff --check`. Select steps with `--only`, drop them with `--skip`
-and list them with `--list`:
+The script reports both compilers, checks script pins and formatting, and
+runs the package and consumer checks. It tests the release-note renderer,
+replays recorded conformance cases, checks the public API documentation
+and bundle contents, and runs `git diff --check`.
+
+Use `blueprint run check` for the full local run, including allocation and
+growth checks. Select or skip steps with the following commands.
 
 ```sh
+blueprint run check -- --list
 blueprint run check -- --only fmt,check,test
 blueprint run check -- --skip fuzz-smoke
 ```
@@ -88,42 +78,45 @@ command against a served bundle:
 
 ```sh
 python3 -I scripts/flight.py -- sh -c \
-  'roc test --replace-dep ./package/main.roc "$ROC_FONT_BUNDLE_URL" tests/api/main.roc'
+  'python3 scripts/roc_consumer.py roc test --opt=dev --replace-dep ./package/main.roc "$ROC_FONT_BUNDLE_URL" tests/api/main.roc'
 ```
 
 `blueprint run check -- --bundle FILE` serves a given
-bundle instead, which is how the release workflow tests the exact asset it
-publishes.
+bundle instead. The release workflow uses this option to test the exact
+asset it publishes. Consumer commands use `scripts/roc_consumer.py` to keep
+basic-cli 0.28.1's `Path.roc` warning visible. The adapter accepts only that
+single known warning on an otherwise successful consumer check, build or
+test. Package and script checks use their compilers directly.
 
-The other tasks in `Blueprint.roc`:
+Use these Blueprint tasks for individual checks.
 
 | Task | What it runs |
 | --- | --- |
 | `test` | the compiler report and the tests on the dev backend |
 | `fuzz-smoke` | `scripts/run_fuzz.py smoke`: build each fuzz target and replay its seeds |
+| `spec-smoke` | run the optimised roc-star specification suite |
 | `conformance` | `scripts/conformance.py`: compare with the recorded oracle results |
 | `bench-quick` | `scripts/bench.py --quick`: a timing smoke run against the comparison programs present |
 | `docs` | render the manual in `docs/` into `.docs-out/` |
 | `examples` | build and run every example in `examples/` against its recorded output (`-- --update` re-records) |
 
-Pull-request CI runs `blueprint run check -- --smoke` with the latest Roc
-nightly (`.github/workflows/ci.yml`). `--smoke` keeps CI fast:
-fuzz targets run 200 inputs each and the benchmarks run one Roc-only pass,
-proving both build and run. The allocation ratchet, the comparison
-programs and fuzz campaigns are local: run the full `blueprint run check`
-(and `scripts/run_fuzz.py campaign`) before pushing a change to a hot path
-or a reading or shaping stage. Dedicated CI jobs for them can be added
-when there is a need.
+On pull requests, `--smoke` runs every registered fuzz target for 200
+inputs and runs one Roc-only benchmark pass. The allocation ratchet, the comparison
+programs and fuzz campaigns run locally. Before pushing a change to a hot
+path or a reading or shaping stage, run `blueprint run check` and
+`python3 scripts/run_fuzz.py campaign`.
+
+CI keeps the `roc-star-evidence` artifact for seven days, including on
+failure. It contains the reports under `.roc-font-tmp/fuzz/runs/`, including
+the spec suite's SQLite database, and any saved inputs under
+`.roc-font-tmp/fuzz/crashes/`. The mirror shares these directories with
+the checkout through `ROC_FONT_TMPDIR`.
 
 ### The compiler moves
 
-Every check uses the latest nightly, so a new nightly can fail a pull
-request that did not change anything it touches. Before treating such a
-failure as the change's fault, compare with the latest scheduled run of
-`ci.yml` on `main`: it runs the same check every day against that day's
-nightly, so `main`, and the next release candidate cut from it, is always
-known to work (or known to be broken) with the current compiler. Fix a
-compiler-caused break in its own pull request.
+If a new nightly breaks a pull request, compare the failure with the
+latest scheduled run of `ci.yml` on `main`. That job runs the same product
+checks every day. Fix a compiler-caused break in its own pull request.
 
 Published final releases are covered by `.github/workflows/nightly.yml`,
 roc-automation's shared nightly compatibility check: every day it builds
@@ -131,18 +124,24 @@ and runs the latest final release's examples archive, unchanged, with the
 latest nightly, and keeps one tracking issue open while that fails. It
 skips release candidates. A failure there calls for a patch release.
 
-A release is cut only when the checks pass on the latest nightly; the
-release notes record the compiler it was tested with.
+Release CI requires the latest nightly and the latest stable Roc release.
+The build records its nightly in the release notes. After testing on that
+nightly, the required **Test release candidate** job resolves the latest
+final version from `roc-lang/roc` and runs the tests and examples against
+the same bundle. Pull requests run this check too. The stable release
+follows upstream independently of the compiler pinned for scripts.
 
 The hosted checks reuse the selected compiler archive by SHA-256 and verify
 the restored bytes. Blueprint separately verifies cached artifacts for each
 job's locked tool set before running its tasks.
 
-The 0.1.1-to-0.1.2 API comparison alone uses the separately locked November 7
-compiler: November 18 cannot compile the published 0.1.1 bundle. It runs the
-real `roc bump --expect 0.1.2` comparison against that unchanged bundle;
-all candidate checks and builds still use the latest nightly. Other release
-comparisons use that latest compiler.
+The release workflow compares the public API with the latest final release.
+For a release candidate it checks the intended final version with
+`roc bump --expect`. If the latest nightly cannot compile an older published
+bundle, lock a compatible compiler for that release pair alone. Keep building
+and testing the candidate on the latest nightly. The November 7 nightly was
+needed for [0.1.1 to 0.1.2](docs/releases/0.1.2.adoc). That comparison ended
+when 0.1.2 shipped.
 
 ## Where things live
 
@@ -189,26 +188,31 @@ renderer, which accepts a subset of AsciiDoc and rejects the rest: link
 between chapters with `xref:chapter.adoc#section-id[text]`, give tables a
 header row and explicit `cols`, and avoid escaped `\|` separators in cells.
 
-Each release has notes in `docs/releases/<version>.adoc`, written for a
-user deciding whether to upgrade, and included from `docs/releases.adoc`.
-Write `{package-url}` where the bundle URL goes; the release workflow fills
-it in.
+## Prepare a release
+
+Write `docs/releases/<version>.adoc` for someone deciding whether to
+upgrade. Start with `= roc-font <version>`, include `{package-url}` in the
+example dependency, and include the file from `docs/releases.adoc`.
+A pull request renders the highest numbered notes with the locked
+`release-package render-notes` command. The workflow adds the tested compiler.
+
+The shared `release-package build` command in tools-0.14.0 expects only files
+directly under `package/`. Our bundle also carries the fonts and licences
+in `package/fonts/`. The release workflow runs `roc bundle`, verifies the
+font inventory against its pins and packages the examples with
+`scripts/release_examples.roc`. The test job checks the transferred bundle
+in the consumer mirror, then runs `release-package test-archive` with an
+empty cache and the unchanged examples ZIP.
+
+After the dry run passes and the notes reach `main`, dispatch **Release**
+from `main` with an unused version such as `0.3.0-rc1`. Only the protected
+publish job can attest and publish the tested assets.
 
 ## When a new nightly changes results
 
-A new nightly can change formatting and allocation counts. Run `roc fmt`
-on every directory the checks format; when the allocation ratchet reports
-`compiler-changed` (the baseline was recorded with another compiler),
-  confirm the same counts change on `main` without your change, record them
-  with `python3 scripts/bench.py --check --update-baseline` in the pinned
-  oracle Python environment, and explain the change. The generated layout
-  fonts use fontTools with uharfbuzz from `tools/oracle/requirements.txt`.
-
-## Compiler notes
-
-- Booleans are `True`/`False`. Nested defaulted records work.
-- Avoid until fixed on the nightly: wrapping a record field in a tag and
-  reading the record again (`Tag(v.value)` then `v.value.id`) segfaults the
-  ARC pass; `Dict(k, {})` hangs native builds.
-- A local debug `roc` on `PATH` may panic on this code; use the latest
-  nightly first on `PATH`.
+A new nightly can change formatting and allocation counts. Format the
+package and consumer files with that nightly. If the allocation check
+reports `compiler-changed`, reproduce the change on unmodified `main`
+before updating the baseline. In the pinned oracle Python environment,
+run `python3 scripts/bench.py --check --update-baseline`, review the
+diff and explain it in a separate change.

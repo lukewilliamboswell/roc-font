@@ -47,6 +47,26 @@ LayoutCommon := {
 		if (total > 8 * data.len() + 16384) Err(Bad(at)) else Ok(total)
 	}
 
+	## An extension points past its eight-byte header to a subtable in the
+	## same layout table. GSUB reserves type 7 and GPOS type 9 for extensions.
+	read_extension : List(U8), { at : U64, table : [Gsub, Gpos] } -> Try({ kind : U64, target : U64 }, [Bad(U64)])
+	read_extension = |data, { at, table }| {
+		if !Bytes.fits(at, 8, data.len()) or Bytes.u16(data, at) != 1 {
+			return Err(Bad(at))
+		}
+		kind = Bytes.u16(data, at + 2)
+		offset = Bytes.u32(data, at + 4)
+		if kind < 1 or kind > 8 or (table == Gsub and kind == 7) or offset < 8 or at + offset >= data.len() {
+			return Err(Bad(at))
+		}
+		Ok({ kind, target: at + offset })
+	}
+
+	# When the child is truncated, name its start. When it lies outside
+	# the table, the parent's offset field is the only part we can name.
+	bad_child : { field : U64, child : U64, size : U64 } -> [Bad(U64)]
+	bad_child = |{ field, child, size }| Bad(if (child < size) child else field)
+
 	## Check the script and feature lists of a `GSUB` or `GPOS` table.
 	## Problems give their offset in the table. Returns the work spent too.
 	read : List(U8) -> Try({ common : LayoutCommon, steps : U64 }, [Bad(U64)])
@@ -62,13 +82,13 @@ LayoutCommon := {
 		feature_count = Bytes.u16(data, feature_list)
 		lookup_count = Bytes.u16(data, lookup_list)
 		if !Bytes.fits(script_list, 2 + 6 * script_count, size) {
-			return Err(Bad(script_list))
+			return Err(LayoutCommon.bad_child({ field: 4, child: script_list, size }))
 		}
 		if !Bytes.fits(feature_list, 2 + 6 * feature_count, size) {
-			return Err(Bad(feature_list))
+			return Err(LayoutCommon.bad_child({ field: 6, child: feature_list, size }))
 		}
 		if !Bytes.fits(lookup_list, 2 + 2 * lookup_count, size) {
-			return Err(Bad(lookup_list))
+			return Err(LayoutCommon.bad_child({ field: 8, child: lookup_list, size }))
 		}
 		var $steps = LayoutCommon.spend(data, 0, script_count + feature_count, 0)?
 		for f in 0..<feature_count {
@@ -77,14 +97,14 @@ LayoutCommon := {
 				at = feature_list + offset
 				count = Bytes.u16(data, at + 2)
 				if !Bytes.fits(at, 4 + 2 * count, size) {
-					return Err(Bad(at))
+					return Err(LayoutCommon.bad_child({ field: feature_list + 2 + 6 * f + 4, child: at, size }))
 				}
 			}
 		}
 		for s in 0..<script_count {
 			script = script_list + Bytes.u16(data, script_list + 2 + 6 * s + 4)
 			if !Bytes.fits(script, 4, size) {
-				return Err(Bad(script))
+				return Err(LayoutCommon.bad_child({ field: script_list + 2 + 6 * s + 4, child: script, size }))
 			}
 			langs = Bytes.u16(data, script + 2)
 			if !Bytes.fits(script + 4, 6 * langs, size) {
@@ -93,23 +113,24 @@ LayoutCommon := {
 			$steps = LayoutCommon.spend(data, $steps, langs, script)?
 			default = Bytes.u16(data, script)
 			if default != 0 {
-				$steps = LayoutCommon.check_langsys(data, script + default, feature_count, $steps)?
+				$steps = LayoutCommon.check_langsys(data, { field: script, at: script + default }, feature_count, $steps)?
 			}
 			for l in 0..<langs {
-				offset = Bytes.u16(data, script + 4 + 6 * l + 4)
+				field = script + 4 + 6 * l + 4
+				offset = Bytes.u16(data, field)
 				if offset != 0 {
-					$steps = LayoutCommon.check_langsys(data, script + offset, feature_count, $steps)?
+					$steps = LayoutCommon.check_langsys(data, { field, at: script + offset }, feature_count, $steps)?
 				}
 			}
 		}
 		Ok({ common: { data, script_list, script_count, feature_list, feature_count, lookup_count }, steps: $steps })
 	}
 
-	check_langsys : List(U8), U64, U64, U64 -> Try(U64, [Bad(U64)])
-	check_langsys = |data, at, feature_count, steps| {
+	check_langsys : List(U8), { field : U64, at : U64 }, U64, U64 -> Try(U64, [Bad(U64)])
+	check_langsys = |data, { field, at }, feature_count, steps| {
 		count = Bytes.u16(data, at + 4)
 		if !Bytes.fits(at, 6 + 2 * count, data.len()) {
-			return Err(Bad(at))
+			return Err(LayoutCommon.bad_child({ field, child: at, size: data.len() }))
 		}
 		after = LayoutCommon.spend(data, steps, count, at)?
 		required = Bytes.u16(data, at + 2)

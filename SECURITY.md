@@ -7,8 +7,8 @@ that an attacker could trigger with a crafted file may be a vulnerability.
 
 ## Supported versions
 
-Fixes are made on `main` and included in the next release. Only the latest
-release and `main` are supported.
+We support `main` and the latest final release. Fixes land on `main` and
+ship in a new release. Update your bundle URL to receive the fix.
 
 ## Report a vulnerability privately
 
@@ -21,3 +21,8 @@ Include the affected version or commit, the Roc nightly you used, the
 impact, and the smallest font bytes and calls that reproduce the problem
 (attach the font file, or the bytes as a Roc list). Say whether the bytes
 may be published as a regression test once the issue is fixed.
+
+For a problem with a release asset, include its download URL and SHA-256
+digest. Remove credentials and private data from logs before attaching
+them. Use the private report to agree on disclosure and whether the
+maintainer can share a reproducer with an upstream project.

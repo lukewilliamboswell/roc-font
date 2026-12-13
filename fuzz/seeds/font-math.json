@@ -2,6 +2,38 @@
   "about": "Narrow MATH controls, plus real and variable fonts for mutation; runner also supplies licensed font corpus files.",
   "seeds": [
     {
+      "why": "One step above the half-unit tie and range coverage.",
+      "parts": [
+        {
+          "hex": "01 21"
+        }
+      ]
+    },
+    {
+      "why": "Positive and negative half-unit deltas at the same three-axis location.",
+      "parts": [
+        {
+          "hex": "02 20"
+        }
+      ]
+    },
+    {
+      "why": "One step below the first half-unit tie in the three-axis fixture.",
+      "parts": [
+        {
+          "hex": "02 1f"
+        }
+      ]
+    },
+    {
+      "why": "Constant regions at zero and a repeated negative bottom-left threshold.",
+      "parts": [
+        {
+          "hex": "03 00"
+        }
+      ]
+    },
+    {
       "why": "real Noto MATH, no patches",
       "parts": [
         {

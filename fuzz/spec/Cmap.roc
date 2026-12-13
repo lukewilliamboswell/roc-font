@@ -266,6 +266,7 @@ world_key = |world| match world {
 	Ready(ready) => Shaping(ready.repertoire, ready.tokens)
 }
 
+## Character map sequences exhaust the bounded histories and reach every goal.
 expect {
 	result = Model.explore(machine, { depth: 4, key: world_key, verify: EveryStep })
 	if (result.verdict, result.states, result.steps, result.depth, result.reached.len()) != (Holds(Exhausted), 820, 819, 3, 6) {

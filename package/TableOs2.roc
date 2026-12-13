@@ -1,12 +1,9 @@
 import Sfnt
 import Bytes
 
-## The OS/2 and Windows metrics table (`OS/2`): the typographic and Windows
-## ascent, descent and line gap, whether the font asks for the typographic
-## ones (`USE_TYPO_METRICS`), the strikeout's size and position, and, from
-## version 2, the x height and cap height. The table is optional.
-##
-## Internal.
+## The optional `OS/2` table supplies typographic line metrics, Windows
+## ascent and descent, strikeout metrics and the `USE_TYPO_METRICS` flag.
+## Version 2 adds x height and cap height.
 TableOs2 :: {}.{
 
 	## `heights` is `Absent` before version 2 (or in a table too short for

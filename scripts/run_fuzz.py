@@ -6,7 +6,7 @@ binary's supervised `run` command, which writes a report, a log and any
 reproducing failure inputs. Working state lives under `.roc-font-tmp/fuzz/`
 (or `$ROC_FONT_TMPDIR/fuzz/`):
 
-    bin/<target>                 built target binaries
+    bin/<suite>                  built target binaries
     corpus/<target>/             evolving campaign corpus, reseeded on every run
     smoke-corpus/<target>/       seeds only, recreated for every smoke run
     runs/<target>/<mode>/        last run's report.json, summary.md, run.log
@@ -41,6 +41,7 @@ import os
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -62,9 +63,10 @@ TMP_ROOT = Path(os.environ.get("ROC_FONT_TMPDIR", ROOT / ".roc-font-tmp")).resol
 WORK_ROOT = TMP_ROOT / "fuzz"
 
 # The published roc-star bundle every suite and workload must declare.
-ROC_STAR_RELEASE = "0.9.0-rc1"
-ROC_STAR_URL = "https://github.com/lukewilliamboswell/roc-star/releases/download/0.9.0-rc1/47WEERg4Tv2vSQ2YZhenqkxy2TEE38sJpfUkX1UgsRR8.tar.zst"
-ROC_STAR_SHA256 = "b14963b02642ba07638876f10a590c19f0a758dac93528ecb72a9773dbba63a6"
+ROC_STAR_RELEASE = "0.10.0"
+MAX_FONT_INPUT = 2 * 1024 * 1024
+ROC_STAR_URL = "https://github.com/lukewilliamboswell/roc-star/releases/download/0.10.0/HvZo5etN2kJru2755g1baLos2sRtLGWk4YAsX8k6Lokp.tar.zst"
+ROC_STAR_SHA256 = "bf21eefded900c498ec7f57747d5677945eb7962887f0917b776ed1a697fbb28"
 
 
 PLATFORM_RE = re.compile(r'platform\s+"([^"]+)"')
@@ -93,8 +95,7 @@ class TargetConfig:
     # target (only for targets that read whole font files).
     font_files: bool = True
     # Inputs a smoke run gives the target, when --runs does not say;
-    # targets whose every input builds and checks large fonts take fewer,
-    # so that smoke stays a few seconds per target.
+    # targets that build several large fonts per input take fewer.
     smoke_runs: int = SMOKE_RUNS
 
 
@@ -104,13 +105,11 @@ TARGETS: dict[str, TargetConfig] = {
         seeds=FUZZ_ROOT / "seeds" / "font-read.json",
         dictionary=FUZZ_ROOT / "dictionaries" / "font.dict",
         font_prefix=b"",
-        max_input_size=1048576,
+        max_input_size=MAX_FONT_INPUT,
         timeout=10,
         contract=(
-            "reading is total and deterministic; a rejection names a problem; "
-            "an accepted font has finite metrics and total queries; "
-            "substitution keeps clusters in range and grows at most 4n+32; "
-            "reading cost grows linearly (2 vs 16 copies) and leaks nothing"
+            "Strict and lenient reads agree on every problem. Accepted fonts have "
+            "finite metrics, total queries and bounded runs. Reading scales linearly."
         ),
     ),
     "font-shape": TargetConfig(
@@ -118,13 +117,12 @@ TARGETS: dict[str, TargetConfig] = {
         seeds=FUZZ_ROOT / "seeds" / "font-shape.json",
         dictionary=FUZZ_ROOT / "dictionaries" / "font.dict",
         font_prefix="office -> A*B fi".encode("utf-8") + b"\xff",
-        max_input_size=1048576,
+        max_input_size=MAX_FONT_INPUT,
         timeout=10,
         contract=(
-            "substitution is deterministic, keeps clusters in range and "
-            "grows at most 4n+32 (36 per character); kerning is one finite "
-            "value per glyph; widths are deterministic and finite; shaping "
-            "cost grows linearly (2 vs 16 copies) and leaks nothing"
+            "Checked, traced and planned shaping agree. Clusters start on UTF-8 "
+            "boundaries and output stays within max(64 x scalar count, 16384). "
+            "Shaping costs grow linearly."
         ),
     ),
     "font-scalars": TargetConfig(
@@ -146,7 +144,7 @@ TARGETS: dict[str, TargetConfig] = {
         seeds=FUZZ_ROOT / "seeds" / "font-indic.json",
         dictionary=FUZZ_ROOT / "dictionaries" / "font.dict",
         font_prefix="र्कि क्ति र्‍क र्‌क ि।".encode("utf-8") + b"\xff",
-        max_input_size=1048576,
+        max_input_size=MAX_FONT_INPUT,
         timeout=10,
         contract=(
             "Hindi dev2 shaping is deterministic, keeps UTF-8 cluster "
@@ -193,10 +191,8 @@ TARGETS: dict[str, TargetConfig] = {
         max_input_size=96,
         timeout=10,
         contract=(
-            "one GSUB lookup kind (1, 2, 4, 5, 6, 7) at 8 and 64 lookups: "
-            "lookups that never match leave the run unchanged; runs aligned, "
-            "deterministic, clusters in range and order; reading and planning "
-            "O(lookups), shaping constant per call; no leaks"
+            "Generated GSUB lookups (1, 2, 4, 5, 6, 7) produce the expected glyphs "
+            "and origins. Unused lookups preserve the run and planned shaping costs."
         ),
         font_files=False,
     ),
@@ -208,9 +204,8 @@ TARGETS: dict[str, TargetConfig] = {
         max_input_size=64,
         timeout=10,
         contract=(
-            "GPOS pair formats 1 and 2 and kern at 2 and 16 copies: the width "
-            "is the advances plus the recipe's kerning; both sizes agree; runs "
-            "aligned; reading linear, shaping constant per call; no leaks"
+            "Pair formats 1 and 2 and legacy kern adjust the expected glyphs "
+            "and width. Shaping a fixed run uses constant space as the table grows."
         ),
         font_files=False,
     ),
@@ -245,10 +240,8 @@ TARGETS: dict[str, TargetConfig] = {
         max_input_size=128,
         timeout=10,
         contract=(
-            "fvar/avar/HVAR/MVAR at 32 and 256 glyphs: read in full; at() and "
-            "queries total and deterministic at fuzzed locations; advances "
-            "finite, non-negative, hmtx at the default; sizes agree; reading "
-            "linear, at() and advances constant per query; no leaks"
+            "Axis mapping, HVAR advances and MVAR metrics match the recipe. "
+            "Reading scales linearly. Location and advance costs stay bounded."
         ),
         font_files=False,
     ),
@@ -260,11 +253,8 @@ TARGETS: dict[str, TargetConfig] = {
         max_input_size=72,
         timeout=10,
         contract=(
-            "glyf outlines (simple, composite, nested) with gvar at 16 and 128 "
-            "glyphs: read strictly in full; extents total and deterministic, "
-            "the header box at the default, the recipe's model at -1/0/1 "
-            "corners, within the deltas elsewhere; sizes agree; reading "
-            "linear, at() and extents constant per query; no leaks"
+            "Simple, composite and nested outlines match the model at the default, "
+            "corners and fractional locations. Per-query costs stay bounded."
         ),
         font_files=False,
         smoke_runs=1500,
@@ -277,11 +267,9 @@ TARGETS: dict[str, TargetConfig] = {
         max_input_size=72,
         timeout=10,
         contract=(
-            "GPOS pair kerning with GDEF store devices and GSUB/GPOS "
-            "FeatureVariations at 24 and 192 glyphs: read strictly in full; "
-            "glyphs and width equal the recipe's model at every location; "
-            "sizes agree; reading linear, shaping constant per call, "
-            "planning plus one per extra record; no leaks"
+            "Feature variations and GDEF deltas give the expected glyphs, "
+            "per-glyph kerning and planned positions at each location. Planning "
+            "scales with the record count and shaping stays bounded."
         ),
         font_files=False,
         smoke_runs=1500,
@@ -308,13 +296,12 @@ TARGETS: dict[str, TargetConfig] = {
         seeds=FUZZ_ROOT / "seeds" / "font-math.json",
         dictionary=FUZZ_ROOT / "dictionaries" / "narrow.dict",
         font_prefix=b"",
-        max_input_size=1048576,
+        max_input_size=MAX_FONT_INPUT,
         timeout=10,
         contract=(
-            "MATH constants, corrections, corner kerns and constructions: "
-            "total deterministic queries, variation locations, absent and "
-            "corrupted tables; generated 8/64/256 glyph coverage sizes with "
-            "linear reading and constant per-query allocations; no leaks"
+            "Check constants, corrections, corner kerns, constructions and "
+            "variation rounding, including missing and damaged tables. Measure "
+            "reading and queries at 8, 64 and 256 glyphs."
         ),
         font_files=True,
     ),
@@ -572,9 +559,17 @@ To turn each failure into a permanent regression:
      `## fuzz regression:` comment naming the target, the contract broken
      and the cause. It must fail before the fix and pass after.
   5. Fix the reader or shaper, then rerun this target with the same corpus.
-See docs/fuzzing.adoc, "Distilling failures".""",
+See docs/fuzzing.adoc, "Turn a failure into a regression test".""",
         file=sys.stderr,
     )
+
+
+def passed(report: dict, name: str) -> bool:
+    """A successful process must also have explored a usable input."""
+    exploration = report.get("exploration") or {}
+    return (report.get("format") == "roc-star-quality/2"
+            and report.get("target") == name and report.get("outcome") == "passed"
+            and exploration.get("status") == "passed" and exploration.get("accepted", 0) > 0)
 
 
 def run_target(name: str, mode: str, args: argparse.Namespace) -> dict[str, object]:
@@ -627,14 +622,16 @@ def run_target(name: str, mode: str, args: argparse.Namespace) -> dict[str, obje
     exploration = report.get("exploration") or {}
     result.update(
         outcome=report.get("outcome") or f"exit {return_code}",
-        finding=report.get("finding_kind"),
+        finding=exploration.get("finding_kind"),
         units=exploration.get("attempted"),
         accepted=exploration.get("accepted"),
         rejected=exploration.get("rejected"),
         report=display(report_dir),
         return_code=return_code,
     )
-    if return_code != 0 or result["outcome"] != "passed":
+    if return_code or not passed(report, name):
+        if result["outcome"] == "passed":
+            result["outcome"] = "invalid evidence"
         print("\n".join(log_tail), file=sys.stderr)
         crashes = harvest(name, report_dir)
         result["crashes"] = [display(path) for path in crashes]
@@ -669,6 +666,40 @@ def run_mode(args: argparse.Namespace) -> int:
     return 0 if all(result["outcome"] == "passed" for result in results) else 1
 
 
+def verify_suite(binary: Path, expected: dict[str, str]) -> int:
+    """Require a complete, certified report for the declared proof and search targets."""
+    directory = WORK_ROOT / "runs" / "spec"
+    directory.mkdir(parents=True, exist_ok=True)
+    database = directory / "verification.sqlite"
+    database.unlink(missing_ok=True)
+    command = [str(binary), "suite", "--only=solve,model", "--certify", "--agent", f"--db={database}"]
+    print(f"+ {shlex.join(command)}", flush=True)
+    result = subprocess.run(command, cwd=ROOT)
+    if result.returncode:
+        return result.returncode
+
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
+        db.row_factory = sqlite3.Row
+        rows = list(db.execute("SELECT * FROM v_assurance_summary"))
+    actual = {row["name"]: row["kind"] for row in rows}
+    if actual != expected or len(actual) != len(rows):
+        print(f"incomplete suite inventory: expected {expected}, received {actual}", file=sys.stderr)
+        return 1
+    status = 0
+    for row in rows:
+        if row["kind"] == "solve":
+            complete = (row["claim_count"] == row["certified_claims"] > 0
+                        and not row["vacuity_ignored_claims"] and not row["vacuity_incomplete_claims"]
+                        and not row["vacuous_claims"] and not row["disabled_claims"])
+        else:
+            complete = (row["model_extent"] == "Exhausted" and row["dedup_mode"] == "Exact"
+                        and row["goals_total"] == row["goals_reached"] > 0 and row["dead_events"] == 0)
+        if not complete or row["trust_level"] != "full" or row["status"] != "verified":
+            print(f"{row['name']}: insufficient evidence: {row['evidence_summary']}", file=sys.stderr)
+            status = 1
+    return status
+
+
 def spec_smoke(args: argparse.Namespace) -> int:
     problems = check_pin(quiet=True)
     for problem in problems:
@@ -690,8 +721,26 @@ def spec_smoke(args: argparse.Namespace) -> int:
                   f"--roc-version={command_output([args.roc, 'version'])}",
                   f"--platform-release={ROC_STAR_RELEASE}",
                   f"--platform-sha256={ROC_STAR_SHA256}"]
-    status = 0
-    for name in inventory.stdout.splitlines():
+    verification = {}
+    fuzz = []
+    for line in inventory.stdout.splitlines():
+        name, _, kind = line.partition("\t")
+        if not name or name in verification or name in fuzz:
+            raise ValueError(f"empty or duplicate spec target: {name!r}")
+        if not kind:
+            fuzz.append(name)
+        elif kind in ("solve", "model explore"):
+            verification[name] = kind.replace(" ", "_")
+        else:
+            raise ValueError(f"unrecognised spec target: {line}")
+    # A suite can run successfully after a target has accidentally been
+    # removed. Review these counts alongside changes to fuzz/spec/main.roc.
+    counts = (len(fuzz), list(verification.values()).count("model_explore"),
+              list(verification.values()).count("solve"))
+    if counts != (12, 6, 24):
+        raise ValueError(f"expected 12 fuzz, 6 model and 24 solve targets, found {counts}")
+    status = verify_suite(binary, verification)
+    for name in fuzz:
         report_dir = WORK_ROOT / "runs" / "spec" / name
         if report_dir.exists():
             shutil.rmtree(report_dir)
@@ -714,6 +763,9 @@ def spec_smoke(args: argparse.Namespace) -> int:
             status = 1
             continue
         report = json.loads(report_path.read_text(encoding="utf-8"))
+        if not passed(report, name):
+            print(f"{name}: incomplete exploration at {display(report_path)}", file=sys.stderr)
+            status = 1
         goals = report.get("goals") or {}
         if goals.get("required"):
             for goal in goals["inventory"]:
@@ -795,7 +847,7 @@ def make_parser() -> argparse.ArgumentParser:
                        help=f"inputs per target (default: the target's smoke_runs, {SMOKE_RUNS} for most)")
     smoke.add_argument("--seed", type=int, default=SMOKE_SEED, help=f"libFuzzer seed (default {SMOKE_SEED})")
 
-    spec = sub.add_parser("spec-smoke", help="build and run the optimized spec model targets")
+    spec = sub.add_parser("spec-smoke", help="certify proofs, exhaust models and fuzz longer histories")
     add_build_options(spec)
     spec.add_argument("--runs", type=positive_int, default=200)
     spec.add_argument("--seed", type=int, default=SMOKE_SEED)

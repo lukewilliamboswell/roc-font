@@ -11,14 +11,20 @@ ShaperArabic :: {}.{
 
 	Context : { before : Bool, after : Bool }
 
-	## The significant neighbour in up to five scalars, supplied in order
-	## away from the run. A non-joining scalar stops the search.
-	context_connects : List(U32), Bool -> Bool
-	context_connects = |nearest, before| {
-		for cp in nearest.take_first(5) {
+	## Transparent scalars count towards HarfBuzz's five-scalar limit.
+	context_limit : U64
+	context_limit = 5
+
+	## The first non-transparent neighbour decides whether this side can join.
+	is_joining_context : List(U32), [Before, After] -> Bool
+	is_joining_context = |nearest, edge| {
+		for cp in nearest.take_first(ShaperArabic.context_limit) {
 			form = ShaperArabic.joining(cp.to_u64())
 			if form != Transparent {
-				return if (before) ShaperArabic.toward_next(form) else ShaperArabic.toward_previous(form)
+				return match edge {
+					Before => ShaperArabic.toward_next(form)
+					After => ShaperArabic.toward_previous(form)
+				}
 			}
 		}
 		False

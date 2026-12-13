@@ -1,3 +1,4 @@
+import FontShape
 import star.Fuzz
 import star.Star
 import font.Font
@@ -15,46 +16,46 @@ import build.FontBuild
 ## a font at two sizes, 8 and 64 lookups (all of feature `liga`); the text
 ## uses glyphs of the first four bands and outputs.
 ##
-## Contract: both fonts read; with ligatures off the glyphs are the text's;
-## shaping the text gives the same run with both fonts (the extra lookups
-## never match it) and the same run twice; runs are index-aligned with
-## clusters in range and in order, within HarfBuzz's growth bound; tracing
-## gives the same run with one origin per glyph, `Mapped` for every band
-## glyph (lookups write only glyphs 1 to 15) and `liga` for every
-## substituted one, a ligature joining at least two glyphs; checking the
-## budgets finds the run complete. Reading
-## and planning take at most `10 × small + 256` allocations for 8 times the
-## lookups (linear in lookups), shaping the same text with a plan costs no
-## more allocations with 8 times the lookups (constant per call), and
-## nothing leaks.
+## Check a guaranteed match as well as the generated text. Unused
+## lookups must preserve the run and cost no extra space with a plan.
+## Reading and planning scale with the input.
 test! : List(U8) => Fuzz.Outcome
 test! = |bytes| {
 	choice = bytes.first() ?? 0
 	picks = bytes.drop_first(1).take_first(64)
 	small = recipe(choice, picks, 8)
 	large = recipe(choice, picks, 64)
-	text = text_of(picks)
-	small_font = check!(small, text, text_glyphs(picks))
-	large_font = check!(large, text, text_glyphs(picks))
+	source = text_glyphs(picks)
+	text = Str.from_utf8(source.join_map(utf8)) ?? crash "invalid private-use text"
+	small_font = check!(small, text, source)
+	large_font = check!(large, text, source)
 	small_read = Star.measure!("small-read", || Font.from_bytes(small, Font.ReadOptions.{}))
 	large_read = Star.measure!("large-read", || Font.from_bytes(large, Font.ReadOptions.{}))
 	Star.expect_no_leaks!(|| Font.from_bytes(large, Font.ReadOptions.{}))
-	if (large_read.stats.allocs + large_read.stats.reallocs) > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
-		crash "reading 8 times the lookups took ${(large_read.stats.allocs + large_read.stats.reallocs).to_str()} allocations, against ${(small_read.stats.allocs + small_read.stats.reallocs).to_str()}"
+	# Eight times as many lookups can encode very different numbers
+	# of ligature components. Bound calls by lookup count and space by
+	# actual file size, including capacity growth of the flat lists.
+	if large_read.stats.allocs + large_read.stats.reallocs > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
+		crash "reading eight times the lookups exceeded linear allocation calls"
+	}
+	for sample in [{ size: small.len(), stats: small_read.stats }, { size: large.len(), stats: large_read.stats }] {
+		requested = sample.stats.requested_bytes
+		peak = sample.stats.peak_live_bytes - sample.stats.entry_live_bytes
+		if requested > 16 * sample.size + 4096 or peak > 10 * sample.size + 4096 {
+			crash "GSUB reading exceeded linear storage for ${sample.size.to_str()} bytes: ${Str.inspect({ requested, peak })}"
+		}
 	}
 	small_plan = Star.measure!("small-plan", || Font.plan(small_font, Font.ShapeOptions.{}))
 	large_plan = Star.measure!("large-plan", || Font.plan(large_font, Font.ShapeOptions.{}))
 	Star.expect_no_leaks!(|| Font.plan(large_font, Font.ShapeOptions.{}))
-	if (large_plan.stats.allocs + large_plan.stats.reallocs) > 10 * (small_plan.stats.allocs + small_plan.stats.reallocs) + 256 {
-		crash "planning 8 times the lookups took ${(large_plan.stats.allocs + large_plan.stats.reallocs).to_str()} allocations, against ${(small_plan.stats.allocs + small_plan.stats.reallocs).to_str()}"
-	}
+	FontShape.check_cost!("plan", { small: small_plan.stats, large: large_plan.stats, growth: Eightfold(256) })
+	check_match!(small_font, { plan: small_plan.value, rule: first_match(choice, picks) })
 	small_shape = Star.measure!("small-shape", || Font.shape_planned(small_font, small_plan.value, text))
 	large_shape = Star.measure!("large-shape", || Font.shape_planned(large_font, large_plan.value, text))
+	Star.expect_no_leaks!(|| Font.shape_planned(small_font, small_plan.value, text))
 	Star.expect_no_leaks!(|| Font.shape_planned(large_font, large_plan.value, text))
-	if (large_shape.stats.allocs + large_shape.stats.reallocs) > (small_shape.stats.allocs + small_shape.stats.reallocs) + 8 {
-		crash "shaping one text with 8 times the lookups took ${(large_shape.stats.allocs + large_shape.stats.reallocs).to_str()} allocations, against ${(small_shape.stats.allocs + small_shape.stats.reallocs).to_str()}"
-	}
-	if Str.inspect(small_shape.value) != Str.inspect(large_shape.value) {
+	FontShape.check_cost!("shape", { small: small_shape.stats, large: large_shape.stats, growth: Unused })
+	if small_shape.value != large_shape.value {
 		crash "lookups that never match the text changed its run: ${Str.inspect(small_shape.value.glyphs)} against ${Str.inspect(large_shape.value.glyphs)}"
 	}
 	Fuzz.keep
@@ -173,6 +174,86 @@ recipe = |choice, picks, count| {
 	FontBuild.glyphs_font(FontBuild.counting(glyphs).map(|g| 100 + g % 400), characters, [{ tag: "GSUB", data: gsub }])
 }
 
+# Random text rarely matches a multi-glyph rule. Construct a minimal
+# match in the first band. Only the selected slot can change, so its
+# origin, advance and cluster follow directly from the recipe.
+Match : { source : List(U64), at : U64, consumed : U64, replacement : List(U64) }
+
+first_match : U8, List(U8) -> Match
+first_match = |choice, picks| {
+	b = pick(picks, 0)
+	c = pick(picks, 1)
+	kind = if (choice % 6 == 5) (choice // 8) % 3 else choice % 6
+	if kind >= 3 {
+		chained_rule = kind == 4
+		back = if (chained_rule and c.bitwise_and(8) != 0) [16 + (c // 16) % 8] else []
+		ahead = if (chained_rule and c < 128) [16 + (b + c) % 8] else []
+		length = (if (chained_rule) 1 else 2) + (c // 4) % 2
+		context_glyphs = [16 + b % 8, 16 + (b // 8) % 8, 16 + (b + c) % 8].take_first(length)
+		# A class rule covers the exact first glyph. For every other
+		# position, use a different glyph of the same parity.
+		source = back.concat(context_glyphs).concat(ahead).map_with_index(
+			|g, i| if (c % 3 == 1 and i != back.len()) 16 + (g + 2) % 8 else g,
+		)
+		at = back.len() + (c // (if (chained_rule) 32 else 8)) % length
+		glyph = source.get(at) ?? crash "call outside generated context"
+		return { source, at, consumed: 1, replacement: [glyph - 16 + 1 + c % 8] }
+	}
+	covered = selected(16, b)
+	rank = pick(picks, 2) % covered.len()
+	glyph = covered.get(rank) ?? crash "empty substitution coverage"
+	if kind == 0 {
+		next = if (c % 2 == 0) glyph - 16 + 1 + (c // 2) % 8 else 1 + (c + 3 * rank) % 15
+		return { source: [glyph], at: 0, consumed: 1, replacement: [next] }
+	}
+	if kind == 1 {
+		outputs = FontBuild.counting((c + rank) % 4).map(|i| 1 + (c + rank + 5 * i) % 15)
+		return { source: [glyph], at: 0, consumed: 1, replacement: outputs }
+	}
+	# Try the three-component ligature. If both rules match, the
+	# earlier two-component rule wins and the last glyph survives.
+	second = 16 + (c // 8) % 8
+	short = second == 16 + (c + rank) % 8
+	{
+		source: [glyph, second, 16 + rank],
+		at: 0,
+		consumed: if (short) 2 else 3,
+		replacement: [1 + (if (short) c + rank else c + 2 * rank + 1) % 15],
+	}
+}
+
+check_match! : Font, { plan : Font.ShapePlan, rule : Match } => {}
+check_match! = |font, { plan, rule }| {
+	{ source, at, consumed, replacement } = rule
+	text = Str.from_utf8(source.join_map(utf8)) ?? crash "invalid private-use text"
+	trace = Font.shape_traced(font, plan, text) ?? crash "one substitution exhausted the budget"
+	glyphs = source.take_first(at).concat(replacement).concat(source.drop_first(at + consumed))
+	starts = FontBuild.counting(source.len()).map(|i| 3 * i)
+	clusters = starts.take_first(at).concat(List.repeat(3 * at, replacement.len())).concat(starts.drop_first(at + consumed))
+	origins : List(Font.GlyphOrigin)
+	origins = FontBuild.counting(glyphs.len()).map(
+		|i| {
+			if i < at or i >= at + replacement.len() {
+				Mapped
+			} else if consumed > 1 {
+				Ligature({ feature: "liga", components: consumed.to_u32_wrap() })
+			} else if replacement.len() == 1 {
+				Substituted({ feature: "liga" })
+			} else if i == at {
+				Multiple({ feature: "liga" })
+			} else {
+				Inserted({ feature: "liga" })
+			}
+		},
+	)
+	advances = glyphs.map(|g| { x: 100 + g.to_i32_wrap(), y: 0 })
+	if trace.run.glyphs.map(U32.to_u64) != glyphs or trace.run.clusters != clusters
+		or trace.origins != origins or trace.run.advances != advances
+		or trace.run.offsets != List.repeat({ x: 0, y: 0 }, glyphs.len()) {
+		crash "wrong substitution for ${Str.inspect(rule)}: ${Str.inspect(trace)}"
+	}
+}
+
 ## The text's glyphs: up to 24, from the first four bands or outputs.
 text_glyphs : List(U8) -> List(U64)
 text_glyphs = |picks|
@@ -182,9 +263,6 @@ text_glyphs = |picks|
 			if (b % 5 == 0) output(b) else band(b % 4) + b.shr_zf_wrap(2) % 8
 		},
 	)
-
-text_of : List(U8) -> Str
-text_of = |picks| Str.from_utf8_lossy(text_glyphs(picks).join_map(utf8))
 
 ## A private-use character's UTF-8 bytes: glyph `g` is U+E000 + `g`.
 utf8 : U64 -> List(U8)
@@ -199,25 +277,25 @@ check! = |file, text, source| {
 		Ok(f) => f
 		Err(problems) => crash "a valid substitution font was rejected: ${Str.inspect(problems)}"
 	}
-	n = text.to_utf8().len()
+	input = { utf8: text.to_utf8(), count: source.len(), direction: LeftToRight }
 	plain = Font.shape(font, text, Font.ShapeOptions.{ features: [Font.Feature.{ tag: "liga", value: 0 }] })
-	check_run!(n, plain, False)
+	FontShape.check_run!(plain, input)
 	glyphs = plain.glyphs.map(|g| g.to_u64())
 	if glyphs != source {
 		crash "turning ligatures off still changed the glyphs: ${Str.inspect(glyphs)}"
 	}
 	run = Font.shape(font, text, Font.ShapeOptions.{})
-	check_run!(n, run, False)
-	if Str.inspect(run) != Str.inspect(Font.shape(font, text, Font.ShapeOptions.{})) {
+	FontShape.check_run!(run, input)
+	if run != Font.shape(font, text, Font.ShapeOptions.{}) {
 		crash "shaping the same text twice gave different runs"
 	}
-	check_run!(n, Font.shape(font, text, Font.ShapeOptions.{ direction: RightToLeft }), True)
+	FontShape.check_run!(Font.shape(font, text, Font.ShapeOptions.{ direction: RightToLeft }), { ..input, direction: RightToLeft })
 	plan = Font.plan(font, Font.ShapeOptions.{})
 	traced = match Font.shape_traced(font, plan, text) {
 		Ok(t) => t
-		Err(OverBudget({ run: over_run, origins, budgets: _ })) => { run: over_run, origins }
+		Err(OverBudget(_)) => crash "a short trace exceeded its budget"
 	}
-	if Str.inspect(traced.run) != Str.inspect(run) or traced.origins.len() != run.glyphs.len() {
+	if traced.run != run or traced.origins.len() != run.glyphs.len() {
 		crash "a traced run differs from the run, or its origins are not index-aligned"
 	}
 	traced.origins.map2(run.glyphs, |o, g| (o, g)).for_each!(
@@ -241,34 +319,15 @@ check! = |file, text, source| {
 	font
 }
 
-## A run's lists are index-aligned, its clusters lie inside the text and
-## run in order (backwards for right-to-left), and it grew within bounds.
-check_run! : U64, Font.Run, Bool => {}
-check_run! = |bytes, run, rtl| {
-	n = run.glyphs.len()
-	if run.advances.len() != n or run.offsets.len() != n or run.clusters.len() != n or run.flags.len() != n {
-		crash "a run's lists are not index-aligned"
-	}
-	if n > (64 * bytes).max(16384) {
-		crash "shaping grew ${bytes.to_str()} bytes of text to ${n.to_str()} glyphs"
-	}
-	if !run.clusters.all(|c| c.to_u64() < bytes) {
-		crash "a cluster lies outside the text"
-	}
-	var $k = 1
-	while $k < n {
-		a = run.clusters.get($k - 1) ?? 0
-		b = run.clusters.get($k) ?? 0
-		if if (rtl) a < b else a > b {
-			crash "clusters are out of order"
-		}
-		$k = $k + 1
-	}
-}
-
 FontGsub := {}.{
 	target = Fuzz.target_with!({
-		examples: [],
+		examples: [
+			Fuzz.saved({
+				name: "ligature precedence in a dense lookup",
+				revision: "1",
+				bytes: [2, 0xFF, 0, 0],
+			}),
+		],
 		name: "font-gsub",
 		generator: Fuzz.raw_bytes,
 		test!,

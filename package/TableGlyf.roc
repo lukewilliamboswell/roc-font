@@ -1,18 +1,13 @@
 import Sfnt
 import Bytes
 
-## TrueType outlines (`glyf`, located through `loca`): the bounding box of
-## each glyph at the default location, as HarfBuzz reports it without
-## variations: the glyph header's height and width, placed with its left
-## edge at the glyph's left side bearing in `hmtx` (or at `xMin` for a
-## glyph `hmtx` has no bearing for). Outlines themselves are not read here
-## (`TableGlyfPoints` reads them for variable fonts).
+## Measure the default glyph boxes from glyf headers. HarfBuzz places the
+## left edge at the hmtx side bearing, or the header's left edge if the
+## bearing is missing. TableGlyfPoints decodes outlines for variable fonts.
 ##
-## Internal. A glyph with an empty or too-short entry, or no contours, has
-## no box, stored as `x_min` greater than `x_max`. A font without both
-## tables (CFF outlines) has no boxes. A `loca` too short for every glyph, or an entry that runs
-## backwards or past `glyf`, makes `loca` a bad table; the problem's offset
-## is the first bad entry's.
+## Empty entries, short headers and glyphs without contours have no box.
+## We store them with x_min greater than x_max. A short loca table or an
+## offset that goes backwards or past glyf fails at the first bad entry.
 TableGlyf :: {}.{
 
 	Bounds : { x_min : I32, y_min : I32, x_max : I32, y_max : I32 }

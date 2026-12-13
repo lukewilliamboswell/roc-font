@@ -1,49 +1,28 @@
+import FontVar
 import star.Fuzz
 import star.Star
 import font.Font
 import build.FontBuild
 
-## Glyph variations (`gvar`) of TrueType outlines, and glyph extents at
-## fuzzed locations. The first input byte picks the shape of the font: 1
-## to 3 axes (its value modulo 3), long `loca` offsets (bit 2), long `gvar`
-## offsets (bit 3), short horizontal metrics for half the glyphs (bit 4)
-## and side bearings that differ from the outlines' left edges (bit 5).
-## The next 48 bytes choose 16 glyphs: an empty glyph, nine simple glyphs
-## (one to three contours, on- and off-curve points, coordinates written
-## as bytes, words and repeats), composites of them (offsets as bytes or
-## words, sometimes an explicit scale of 1.0) and composites nested up to
-## four deep, one using the empty glyph. They also choose each glyph's
-## variations: up to three tuples, each with a shared or embedded peak
-## (at 1, -1, 0.5 or -0.5 on each axis), sometimes an intermediate region,
-## and the points it moves: the glyph's shared points, all of them, or
-## private ones, some points of some contours (so the others are
-## inferred) and the phantom points; one delta per contour or component.
-## The rest chooses up to four locations, four bytes each (every axis at
-## its minimum, default, maximum or a fraction between). The same choices
-## build a font at two sizes: 16 and 128 glyphs, with 8 times the shared
-## tuples, which only the extra glyphs use.
+## Generate 16 glyphs and a larger font with eight copies. Vary the
+## offset widths, bearings, contour encodings, component nesting, shared
+## peaks, intermediate regions and point sets. Each tuple gives a single
+## delta to all touched points of a contour, so the model can translate
+## that entire contour without implementing point interpolation.
 ##
-## Contract: both fonts read strictly with nothing dropped; `extents` is
-## total and deterministic at every location, `Empty` for the empty glyph
-## and past the font. At the default location it is the header-box rule:
-## the left edge at the side bearing, the header's width and heights. At
-## every location whose coordinates are all -1, 0 or 1 it equals a model
-## of the recipe (each tuple there moves by its whole delta or not at all,
-## and moves every point of a contour or component it touches); elsewhere
-## a glyph without variations (itself and its components) has its default
-## box, and every edge of any other lies within twice its deltas of the
-## default. Every glyph of the smaller font measures the same in the
-## larger at every location. Reading the larger font takes at most
-## `10 × small + 256` allocations (linear); `at` and the extents of the
-## smaller font's glyphs cost no more than 4 allocations more in the larger
-## font (constant per query); nothing leaks.
+## Check exact boxes on a quarter-axis grid. At other locations, bound
+## each edge by the sum of possible point and phantom displacements.
+## Extra glyphs may increase reading costs and the shared scalar cache.
+## Measuring the same outlines must use the same space in both fonts.
 test! : List(U8) => Fuzz.Outcome
 test! = |bytes| {
 	choice = bytes.first() ?? 0
 	picks = bytes.drop_first(1).take_first(48)
 	small = recipe(choice, picks, 1)
 	large = recipe(choice, picks, 8)
-	places = locations(small.axes, bytes.drop_first(49))
+	places = FontVar.grid_locations(small.axes, bytes.drop_first(49))
+	# Each glyph adds offsets, counts and composite work arrays during reading.
+	FontVar.check_read!({ small: small.file, large: large.file, extra_bytes: 128 * (large.glyphs.len() - small.glyphs.len()) })
 	small_font = check!(small, places, FontBuild.counting(own_glyphs))
 	# The larger font's last copy, which uses the last shared tuples (the
 	# first copy is compared with the smaller font below).
@@ -57,25 +36,34 @@ test! = |bytes| {
 			}
 		}
 	}
-	small_read = Star.measure!("small-read", || Font.from_bytes(small.file, Font.ReadOptions.{}))
-	large_read = Star.measure!("large-read", || Font.from_bytes(large.file, Font.ReadOptions.{}))
-	Star.expect_no_leaks!(|| Font.from_bytes(large.file, Font.ReadOptions.{}))
-	if (large_read.stats.allocs + large_read.stats.reallocs) > 10 * (small_read.stats.allocs + small_read.stats.reallocs) + 256 {
-		crash "reading a font with 8 times the outlines and variations took ${(large_read.stats.allocs + large_read.stats.reallocs).to_str()} allocations, against ${(small_read.stats.allocs + small_read.stats.reallocs).to_str()}"
-	}
 	place = places.first() ?? Font.Variation.{}
 	small_at = Star.measure!("small-at", || Font.at(small_font, place))
 	large_at = Star.measure!("large-at", || Font.at(large_font, place))
 	Star.expect_no_leaks!(|| Font.at(large_font, place))
-	if (large_at.stats.allocs + large_at.stats.reallocs) > (small_at.stats.allocs + small_at.stats.reallocs) + 4 {
-		crash "moving a font with 8 times the shared tuples took ${(large_at.stats.allocs + large_at.stats.reallocs).to_str()} allocations, against ${(small_at.stats.allocs + small_at.stats.reallocs).to_str()}"
-	}
+	# Each additional shared tuple needs one U32 scalar.
+	FontVar.check_growth(
+		"at",
+		{
+			small: small_at.stats,
+			large: large_at.stats,
+			call_factor: 1,
+			extra_calls: 4,
+			extra_bytes: 4 * own_shared * 7,
+		},
+	)
 	small_query = Star.measure!("small-query", || box_sum(small_at.value))
 	large_query = Star.measure!("large-query", || box_sum(large_at.value))
 	Star.expect_no_leaks!(|| box_sum(large_at.value))
-	if (large_query.stats.allocs + large_query.stats.reallocs) > (small_query.stats.allocs + small_query.stats.reallocs) + 4 {
-		crash "measuring ${own_glyphs.to_str()} glyphs took ${(large_query.stats.allocs + large_query.stats.reallocs).to_str()} allocations in a font 8 times larger, against ${(small_query.stats.allocs + small_query.stats.reallocs).to_str()}"
-	}
+	FontVar.check_growth(
+		"extents",
+		{
+			small: small_query.stats,
+			large: large_query.stats,
+			call_factor: 1,
+			extra_calls: 4,
+			extra_bytes: 0,
+		},
+	)
 	Fuzz.keep
 }
 
@@ -93,16 +81,11 @@ Bounds : { x_min : I64, y_min : I64, x_max : I64, y_max : I64 }
 
 Ink : [Extents({ x_min : I32, y_min : I32, x_max : I32, y_max : I32 }), Empty, Unknown]
 
-## A tuple as the model sees it: its region (peak, start and end per
-## axis; start and end are the peak's implicit ones without an
-## intermediate region) and, for every point of the glyph (its four
-## phantom points last), whether the tuple touches it and its delta.
-Tuple : { peak : List(I64), touched : List(Bool), dx : List(I64), dy : List(I64), spread : I64 }
+# The last four entries of each point list are phantom points.
+Tuple : { peak : List(I64), support : [Range(List(I64), List(I64)), Peak], touched : List(Bool), dx : List(I64), dy : List(I64), spread : I64 }
 
-## A glyph as the model sees it: 0 empty, 1 simple, 2 composite; its
-## contours or components, its tuples, its side bearing and its header
-## box (the box of its points at the default location).
-Glyph : { kind : U64, contours : List(List(Point)), components : List({ glyph : U64, dx : I64, dy : I64, scale : Bool }), tuples : List(Tuple), bearing : I64, box : Bounds }
+# The header box encloses the points at the default location.
+Glyph : { kind : [Blank, Simple, Composite], contours : List(List(Point)), components : List({ glyph : U64, dx : I64, dy : I64, scale : Bool }), tuples : List(Tuple), bearing : I64, box : Bounds }
 
 ## The font a recipe builds: its file, glyphs and axes.
 Built : { file : List(U8), glyphs : List(Glyph), axes : List({ tag : Str, min : I64, default : I64, max : I64 }) }
@@ -153,19 +136,19 @@ region_of = |peak, salt| {
 default_points : List(Glyph), Glyph -> List({ x : I64, y : I64 })
 default_points = |earlier, glyph|
 	match glyph.kind {
-		1 => glyph.contours.join_map(|c| c.map(|p| { x: p.x, y: p.y }))
-		2 =>
+		Simple => glyph.contours.join_map(|c| c.map(|p| { x: p.x, y: p.y }))
+		Composite =>
 			glyph.components.join_map(
 				|c| {
 					child = earlier.get(c.glyph) ?? empty_glyph
 					default_points(earlier, child).map(|p| { x: p.x + c.dx, y: p.y + c.dy })
 				},
 			)
-		_ => []
+		Blank => []
 	}
 
 empty_glyph : Glyph
-empty_glyph = { kind: 0, contours: [], components: [], tuples: [], bearing: 0, box: { x_min: 0, y_min: 0, x_max: 0, y_max: 0 } }
+empty_glyph = { kind: Blank, contours: [], components: [], tuples: [], bearing: 0, box: { x_min: 0, y_min: 0, x_max: 0, y_max: 0 } }
 
 box_of : List({ x : I64, y : I64 }) -> Bounds
 box_of = |points| {
@@ -179,7 +162,7 @@ box_of = |points| {
 groups : Glyph -> List({ start : U64, len : U64 })
 groups = |glyph|
 	match glyph.kind {
-		1 => {
+		Simple => {
 			var $out = []
 			var $at = 0
 			for c in glyph.contours {
@@ -188,17 +171,17 @@ groups = |glyph|
 			}
 			$out
 		}
-		2 => glyph.components.map_with_index(|_, k| { start: k, len: 1 })
-		_ => []
+		Composite => glyph.components.map_with_index(|_, k| { start: k, len: 1 })
+		Blank => []
 	}
 
 ## The points `gvar` numbers for a glyph, before its phantom points.
 own_points : Glyph -> U64
 own_points = |glyph|
 	match glyph.kind {
-		1 => glyph.contours.fold(0, |n, c| n + c.len())
-		2 => glyph.components.len()
-		_ => 0
+		Simple => glyph.contours.fold(0, |n, c| n + c.len())
+		Composite => glyph.components.len()
+		Blank => 0
 	}
 
 ## Some points of some groups, and some phantom points, ascending.
@@ -257,7 +240,7 @@ recipe = |choice, picks, copies| {
 						)
 					},
 				)
-				{ ..empty_glyph, kind: 1, contours }
+				{ ..empty_glyph, kind: Simple, contours }
 			} else {
 				children =
 					if l <= 12 {
@@ -275,10 +258,10 @@ recipe = |choice, picks, copies| {
 						{ glyph: child, dx: signed(at(2 + k)) * scale(3), dy: signed(at(4 + k)) * scale(5), scale: at(6 + k) % 4 == 0 }
 					},
 				)
-				{ ..empty_glyph, kind: 2, components }
+				{ ..empty_glyph, kind: Composite, components }
 			}
 		box = box_of(default_points($glyphs, shape))
-		bearing = if (shape.kind == 0) 0 else box.x_min + (if (shifted) signed(at(9)) else 0)
+		bearing = if (shape.kind == Blank) 0 else box.x_min + (if (shifted) signed(at(9)) else 0)
 		$glyphs = $glyphs.append({ ..shape, box, bearing })
 	}
 	shapes = $glyphs
@@ -304,7 +287,12 @@ recipe = |choice, picks, copies| {
 			use_shared = b(0) % 3 == 0
 			k = q * own_shared + b(0) // 3 % own_shared
 			peak = if (use_shared) shared.get(k) ?? [] else peak_of(axis_count, |a| b(1 + a), b(4))
-			between = if (b(2) % 3 == 0) Some(region_of(peak, b(3))) else None
+			support = if b(2) % 3 == 0 {
+				region = region_of(peak, b(3))
+				Range(region.start, region.end)
+			} else {
+				Peak
+			}
 			points_mode = b(3) % 4
 			# The points it touches.
 			touched_list =
@@ -336,7 +324,7 @@ recipe = |choice, picks, copies| {
 			dx = FontBuild.counting(total).map(|i| if (touched.get(i) ?? False) delta(i, 0) else 0)
 			dy = FontBuild.counting(total).map(|i| if (touched.get(i) ?? False) delta(i, 1) else 0)
 			spread = dx.concat(dy).fold(0, |m, v| m.max(v.abs()))
-			$tuples = $tuples.append({ peak, touched, dx, dy, spread })
+			$tuples = $tuples.append({ peak, support, touched, dx, dy, spread })
 			points = if points_mode == 0 {
 				# Without shared points, inheriting means every point.
 				Inherit
@@ -348,10 +336,7 @@ recipe = |choice, picks, copies| {
 			written = |list| touched_list.map(|i| list.get(i) ?? 0)
 			$specs = $specs.append({
 				peak: if (use_shared) Shared(k) else Embedded(peak),
-				between: match between {
-					Some(r) => Range(r.start, r.end)
-					None => Peak
-				},
+				between: support,
 				points,
 				xs: written(dx),
 				ys: written(dy),
@@ -364,9 +349,9 @@ recipe = |choice, picks, copies| {
 	bytes = glyphs.map(
 		|glyph|
 			match glyph.kind {
-				1 => FontBuild.simple_glyph(glyph.contours)
-				2 => FontBuild.composite_glyph(glyph.components, glyph.box)
-				_ => []
+				Simple => FontBuild.simple_glyph(glyph.contours)
+				Composite => FontBuild.composite_glyph(glyph.components, glyph.box)
+				Blank => []
 			},
 	)
 	long_metrics = if (short_metrics) count // 2 else count
@@ -378,78 +363,107 @@ recipe = |choice, picks, copies| {
 
 # ------------------------------------------------------------ the model
 
-## Whether a tuple applies with its whole delta at coordinates that are
-## all -1, 0 or 1: every axis of its peak is 0 or the coordinate.
-active : Tuple, List(I64) -> Bool
-active = |t, coords| t.peak.map_with_index(|p, a| (p, a)).all(|(p, a)| p == 0 or (coords.get(a) ?? 0) == p)
+# On this grid each axis contributes a multiple of 1/4. With at most
+# three axes, 64 units per point preserve every product and sum exactly.
+units : I64
+units = 64
 
-## A glyph's points at grid coordinates, as the model moves them: each
-## active tuple moves every point of a group it touches by the group's
-## delta, and composites add their moved component offsets.
-model_points : List(Glyph), U64, List(I64) -> List({ x : I64, y : I64 })
-model_points = |glyphs, g, coords| {
-	glyph = glyphs.get(g) ?? empty_glyph
-	live = glyph.tuples.keep_if(|t| active(t, coords))
+weight : Tuple, List(I64) -> I64
+weight = |tuple, coords| {
+	var $product = units
+	for index in 0..<tuple.peak.len() {
+		peak = tuple.peak.get(index) ?? crash "missing peak"
+		value = coords.get(index) ?? crash "missing coordinate"
+		if peak != 0 and value != peak {
+			limits = match tuple.support {
+				Peak => { low: peak.min(0), high: peak.max(0) }
+				Range(starts, ends) => {
+					low: starts.get(index) ?? crash "missing start",
+					high: ends.get(index) ?? crash "missing end",
+				}
+			}
+			if value <= limits.low or value >= limits.high {
+				return 0
+			}
+			edge = if (value < peak) limits.low else limits.high
+			$product = $product * (value - edge).abs() // (peak - edge).abs()
+		}
+	}
+	$product
+}
+
+# One touched point determines the translation of the entire group.
+model_points : List(Glyph), { glyph_id : U64, coords : List(I64) } -> List({ x : I64, y : I64 })
+model_points = |glyphs, { glyph_id, coords }| {
+	glyph = glyphs.get(glyph_id) ?? crash "model_points missing component"
 	shift = |grp|
-		live.fold(
+		glyph.tuples.fold(
 			{ x: 0, y: 0 },
 			|sum, t| {
-				first = FontBuild.counting(grp.len).find_first(|j| t.touched.get(grp.start + j) ?? False)
+				first = FontBuild.counting(grp.len).find_first(|j| t.touched.get(grp.start + j) ?? crash "missing point")
 				match first {
-					Ok(j) => { x: sum.x + (t.dx.get(grp.start + j) ?? 0), y: sum.y + (t.dy.get(grp.start + j) ?? 0) }
+					Ok(j) => {
+						factor = weight(t, coords)
+						{
+							x: sum.x + factor * (t.dx.get(grp.start + j) ?? crash "missing x delta"),
+							y: sum.y + factor * (t.dy.get(grp.start + j) ?? crash "missing y delta"),
+						}
+					}
 					Err(_) => sum
 				}
 			},
 		)
 	match glyph.kind {
-		1 =>
+		Simple =>
 			groups(glyph).map_with_index(|grp, k| (grp, k)).join_map(
 				|(grp, k)| {
 					s = shift(grp)
-					(glyph.contours.get(k) ?? []).map(|p| { x: p.x + s.x, y: p.y + s.y })
+					(glyph.contours.get(k) ?? crash "missing contour").map(|p| { x: units * p.x + s.x, y: units * p.y + s.y })
 				},
 			)
-		2 =>
+		Composite =>
 			glyph.components.map_with_index(|c, k| (c, k)).join_map(
 				|(c, k)| {
 					s = shift({ start: k, len: 1 })
-					model_points(glyphs, c.glyph, coords).map(|p| { x: p.x + c.dx + s.x, y: p.y + c.dy + s.y })
+					model_points(glyphs, { glyph_id: c.glyph, coords }).map(|p| { x: p.x + units * c.dx + s.x, y: p.y + units * c.dy + s.y })
 				},
 			)
-		_ => []
+		Blank => []
 	}
 }
 
-## The box the model gives a glyph at grid coordinates.
-model_box : Built, U64, List(I64) -> Ink
-model_box = |built, g, coords| {
-	glyph = built.glyphs.get(g) ?? empty_glyph
-	points = model_points(built.glyphs, g, coords)
-	n = own_points(glyph)
-	if points.is_empty() {
-		Empty
-	} else if coords.all(|c| c == 0) {
-		header_box(glyph)
-	} else {
-		# Points are measured from the left phantom point, which sits at
-		# the header's left edge minus the side bearing, moved by the
-		# active tuples that touch it.
-		moved = glyph.tuples.keep_if(|t| active(t, coords) and (t.touched.get(n) ?? False)).fold(0, |sum, t| sum + (t.dx.get(n) ?? 0))
-		left = glyph.box.x_min - glyph.bearing + moved
-		b = box_of(points)
-		if b.x_min == b.x_max or b.y_min == b.y_max {
-			Empty
-		} else {
-			Extents({ x_min: (b.x_min - left).to_i32_wrap(), y_min: b.y_min.to_i32_wrap(), x_max: (b.x_max - left).to_i32_wrap(), y_max: b.y_max.to_i32_wrap() })
-		}
+# Sum all deltas and subtract the moved left phantom before rounding.
+model_box : Built, { glyph_id : U64, coords : List(I64) } -> Ink
+model_box = |built, { glyph_id, coords }| {
+	glyph = built.glyphs.get(glyph_id) ?? crash "model_box missing glyph"
+	if coords.all(|c| c == 0) {
+		return header_box(glyph)
 	}
+	points = model_points(built.glyphs, { glyph_id, coords })
+	b = box_of(points)
+	if b.x_min == b.x_max or b.y_min == b.y_max {
+		return Empty
+	}
+	phantom = own_points(glyph)
+	left = glyph.tuples.fold(
+		units * (glyph.box.x_min - glyph.bearing),
+		|x, t| x + weight(t, coords) * (t.dx.get(phantom) ?? crash "missing phantom delta"),
+	)
+	# Bias by half a unit and floor, including for negative edges.
+	round = |v| (v + units // 2).shr_wrap(6).to_i32_wrap()
+	Extents({
+		x_min: round(b.x_min - left),
+		y_min: round(b.y_min),
+		x_max: round(b.x_max - left),
+		y_max: round(b.y_max),
+	})
 }
 
 ## The header-box rule: the left edge at the side bearing, the header's
 ## width and heights.
 header_box : Glyph -> Ink
 header_box = |glyph|
-	if glyph.kind == 0 {
+	if glyph.kind == Blank {
 		Empty
 	} else {
 		b = glyph.box
@@ -457,10 +471,10 @@ header_box = |glyph|
 	}
 
 ## Whether a glyph and all its components have no tuples.
-fixed : List(Glyph), U64 -> Bool
-fixed = |glyphs, g| {
+is_fixed : List(Glyph), U64 -> Bool
+is_fixed = |glyphs, g| {
 	glyph = glyphs.get(g) ?? empty_glyph
-	glyph.tuples.is_empty() and glyph.components.all(|c| fixed(glyphs, c.glyph))
+	glyph.tuples.is_empty() and glyph.components.all(|c| is_fixed(glyphs, c.glyph))
 }
 
 ## The most a glyph's points (and its left phantom point) can move: the
@@ -469,25 +483,6 @@ reach : List(Glyph), U64 -> I64
 reach = |glyphs, g| {
 	glyph = glyphs.get(g) ?? empty_glyph
 	glyph.tuples.fold(0, |sum, t| sum + t.spread) + glyph.components.fold(0, |sum, c| sum + reach(glyphs, c.glyph))
-}
-
-## Up to four locations, four bytes each (every axis at its minimum,
-## default, maximum or a fraction between), then every axis at its
-## maximum and every axis at its minimum.
-locations : List({ tag : Str, min : I64, default : I64, max : I64 }), List(U8) -> List(Font.Variation)
-locations = |axes, bytes| {
-	whole = |v| Dec.from_attos(v.to_i128() * 1_000_000_000_000_000_000)
-	value = |a, b|
-		match b % 4 {
-			0 => whole(a.min)
-			1 => whole(a.default)
-			2 => whole(a.max)
-			_ => Dec.from_attos((a.min * 63 + (b // 4).to_i64_wrap() * (a.max - a.min)).to_i128() * 1_000_000_000_000_000_000 // 63)
-		}
-	count = (bytes.len() // 4).min(4)
-	chosen = FontBuild.counting(count).map(|k| Font.Variation.{ axes: axes.map_with_index(|a, i| { tag: a.tag, value: value(a, (bytes.get(4 * k + 1 + i) ?? 0).to_u64()) }) })
-	corner = |f| Font.Variation.{ axes: axes.map_with_index(|a, i| { tag: a.tag, value: whole(f(a, i)) }) }
-	chosen.concat([corner(|a, _| a.max), corner(|a, _| a.min)])
 }
 
 ## The sum of the edges of glyphs `0 ..< own_glyphs` (no list of them).
@@ -519,11 +514,9 @@ check! = |built, places, measured| {
 	}
 	count = built.glyphs.len()
 	want_axes = built.axes.map(|a| { tag: a.tag, min: Dec.from_attos(a.min.to_i128() * 1_000_000_000_000_000_000), default: Dec.from_attos(a.default.to_i128() * 1_000_000_000_000_000_000), max: Dec.from_attos(a.max.to_i128() * 1_000_000_000_000_000_000) })
-	if Str.inspect(Font.axes(font)) != Str.inspect(want_axes) {
+	if Font.axes(font) != want_axes {
 		crash "the axes read are not the axes built: ${Str.inspect(Font.axes(font))}"
 	}
-	zero = built.axes.map(|_| 0)
-	defaults = FontBuild.counting(count).map(|g| if (measured.contains(g)) model_box(built, g, zero) else Empty)
 	# Determinism: every glyph twice at the first place.
 	first = Font.at(font, places.first() ?? Font.Variation.{})
 	twice = Font.at(font, places.first() ?? Font.Variation.{})
@@ -534,17 +527,17 @@ check! = |built, places, measured| {
 	}
 	for place in places.append(Font.Variation.{}) {
 		moved = Font.at(font, place)
-		coords = Font.coordinates(moved).map(|c| c.value.to_i64())
-		grid = coords.all(|c| c == 0 or c == 16384 or c == -16384)
+		coords = FontVar.checked_coords(moved, { axes: built.axes, place })
+		grid = coords.all(|c| c % 4096 == 0)
 		for g in measured {
 			got = Font.extents(moved, g.to_u32_wrap())
-			default = defaults.get(g) ?? Empty
+			default = header_box(built.glyphs.get(g) ?? crash "missing measured glyph")
 			if grid {
-				want = model_box(built, g, coords)
+				want = model_box(built, { glyph_id: g, coords })
 				if got != want {
 					crash "glyph ${g.to_str()} measures ${Str.inspect(got)} at ${Str.inspect(coords)}, but the recipe gives ${Str.inspect(want)}"
 				}
-			} else if fixed(built.glyphs, g) {
+			} else if is_fixed(built.glyphs, g) {
 				if got != default {
 					crash "glyph ${g.to_str()}, without variations, measures ${Str.inspect(got)} at ${Str.inspect(coords)}, not its default ${Str.inspect(default)}"
 				}

@@ -22,7 +22,13 @@ Location : [Below, Default, Half, Peak]
 
 Action : [Add(Patch), At(Location)]
 
-World : { patches : List(Patch), location : Location, font : Try(Font, List(Font.Problem)) }
+# The choices determine the prepared data. Compare the observed coordinates
+# too, so a stale location on a return path is a key collision.
+World := { patches : List(Patch), location : Location, font : Try(Font, List(Font.Problem)) }.{
+	is_eq : World, World -> Bool
+	is_eq = |left, right| left.patches == right.patches and left.location == right.location
+		and left.font.map_ok(Font.coordinates) == right.font.map_ok(Font.coordinates)
+}
 
 patches : List(Patch)
 patches = [SingleAnchor, EqualDeltas, UnequalDeltas, Wrap, OtherContour]
@@ -77,7 +83,7 @@ fixture = |applied| {
 }
 
 load : List(Patch), Location -> World
-load = |applied, location| {
+load = |applied, location| World.{
 	patches: applied,
 	location,
 	font: Font.from_bytes(fixture(applied), Font.ReadOptions.{ strict: True }).map_ok(|font| Font.at(font, variation(location))),

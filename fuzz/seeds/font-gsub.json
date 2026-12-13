@@ -1,6 +1,12 @@
 {
-  "about": "Reviewed starting inputs for the font-gsub target. The first byte picks the lookup kind (value modulo 6: single, multiple, ligature, contextual, chained contextual, extension; bits 3 and 4 the extension's inner kind: single, multiple, ligature). Each pair of further bytes (up to 64 bytes) chooses one lookup: the glyphs of its band it covers and its format, outputs and context; bytes also choose the text. The font is built with 8 and 64 lookups.",
+  "about": "Reviewed starting inputs for the font-gsub target. The first byte picks the lookup kind (value modulo 6: single, multiple, ligature, contextual, chained contextual, extension; bits 3 and 4 the extension's inner kind: single, multiple, ligature). Each pair of further bytes (up to 64 bytes) chooses one lookup: the glyphs of its band it covers and its format, outputs and context; bytes also choose the text. The font is built with 8 and 64 lookups. A separate text matches the first lookup. The third choice byte selects the coverage index for single, multiple and ligature substitutions.",
   "seeds": [
+    {"why": "The shorter ligature wins when both rules match", "parts": [{"hex": "02 00 00"}]},
+    {"why": "The second ligature consumes three components", "parts": [{"hex": "02 00 01"}]},
+    {"why": "Three outputs share a cluster, but only the first owns the source", "parts": [{"hex": "01 00 03"}]},
+    {"why": "Deleting the only glyph leaves no origins", "parts": [{"hex": "01 00 00"}]},
+    {"why": "Chained context invokes the nested lookup at the second input between backtrack and lookahead", "parts": [{"hex": "04 11 2c"}]},
+    {"why": "Five covered glyphs in each ligature lookup", "parts": [{"hex": "02 c6"}]},
     {"why": "single substitutions", "parts": [{"hex": "00 05 91 33 a7 10 ff 00 42 07 13 88 c4 5e 21 9a 6b"}]},
     {"why": "single substitutions, format 2 lists (odd second bytes)", "parts": [{"hex": "00 3f 01 7c 13 a5 55 0f 2b 3f 01 7c 13 a5 55 0f 2b"}]},
     {"why": "multiple substitutions, including deletions", "parts": [{"hex": "01 05 91 33 a7 10 ff 00 42 07 13 88 c4 5e 21 9a 6b"}]},

@@ -1,32 +1,19 @@
 import build.FontBuild
 import font.Font
 import star.Solve
+import Proof
 
 # OpenType 1.9.1, DeltaSetIndexMap and horizontal metrics variations.
 # https://learn.microsoft.com/en-us/typography/opentype/spec/otvarcommonformats#associating-target-items-to-variation-data
 # https://learn.microsoft.com/en-us/typography/opentype/spec/hvar
 DeltaMap := [].{
+	proof_targets = FontBuild.counting(16).map(|i| (i + 1).to_u8_wrap()).map(|width| Solve.prove_target(proof_config(width)))
+
 	# Solve takes a fixed shift operand. Prove the split for every inner
 	# width and every packed U32, which includes the shorter entries.
 	# As in TableVar.map_entry, the decoded arithmetic is on U64s.
 	split : U8 -> Bool
-	split = |bits| {
-		radix = Solve.Uint.from_u64((1.U64).shl_wrap(bits))
-		verdict = Solve.prove_within(
-			Solve.u32,
-			|entry| {
-				packed = entry.to_width(64)
-				outer = packed.shr_wrap(bits)
-				inner = packed.bitwise_and(radix - 1)
-				Solve.all([outer.eq(packed // radix), inner.eq(packed % radix)])
-			},
-			64,
-		)
-		match verdict {
-			Ok(Proved) => True
-			other => crash "DeltaSetIndexMap split at ${bits.to_str()} bits: ${Str.inspect(other)}"
-		}
-	}
+	split = |bits| Proof.check(proof_config(bits))
 
 	Index : { outer : U64, inner : U64 }
 
@@ -101,4 +88,19 @@ DeltaMap := [].{
 
 	check : {} -> Bool
 	check = |{}| FontBuild.counting(16).all(|i| DeltaMap.split((i + 1).to_u8_wrap())) and DeltaMap.encodings({}) and DeltaMap.high_row(32768)
+}
+
+proof_config = |bits| {
+	radix = Solve.Uint.from_u64((1.U64).shl_wrap(bits))
+	Solve.ProofTarget.{
+		name: "variation-index-split-${bits.to_str()}",
+		vars: Solve.u32,
+		claim: |entry| {
+			packed = entry.to_width(64)
+			outer = packed.shr_wrap(bits)
+			inner = packed.bitwise_and(radix - 1)
+			Solve.all([outer.eq(packed // radix), inner.eq(packed % radix)])
+		},
+		budget: 64,
+	}
 }

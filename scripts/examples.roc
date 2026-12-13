@@ -1,7 +1,7 @@
 #!/usr/bin/env roc-stable
 app [main!] {
 	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	roc: "nightly-2026-11-25-d5a4f1e",
+	roc: "0.1.0",
 }
 
 import cli.Env
@@ -24,11 +24,32 @@ main! = |native_args| {
 	cwd = Env.cwd!()?
 	work = Run.work!()?
 	compiler = Run.compiler!()
-	if args.contains("--update") {
-		return Run.call!("release-package", ["test-examples", "--update"], root)
+	update = args.contains("--update")
+	if update and args.contains("--source") {
+		return Err(InvalidArguments)
 	}
 	dep = if (args.contains("--source")) [] else Run.dep!()
 	if dep.is_empty() and !args.contains("--source") {
+		if update {
+			# The shared test-examples recorder resolves local dependencies by path.
+			# Record the same bundle and cases we compare in CI.
+			return Run.call!(
+				"python3",
+				[
+					"scripts/flight.py",
+					"--roc",
+					compiler,
+					"--mirror",
+					work.join("mirror").display(),
+					"--",
+					"roc-stable",
+					"scripts/examples.roc",
+					"--",
+					"--update",
+				],
+				root,
+			)
+		}
 		return Run.call!("roc-stable", ["scripts/check.roc", "--", "--only", "examples"], root)
 	}
 	suite : Suite
@@ -49,7 +70,10 @@ main! = |native_args| {
 	if listed.len() != $actual_apps.len() or !listed.all(|path| $actual_apps.contains(path)) {
 		return Err(ExampleCoverageMismatch)
 	}
-	readme!(root, suite)?
+	if !update {
+		readme!(root, suite)?
+	}
+	var $recorded = []
 	var $failed = []
 	for example in suite.apps {
 		if example.cases.is_empty() {
@@ -60,18 +84,42 @@ main! = |native_args| {
 			return Err(DuplicateExampleCase(example.path))
 		}
 		executable = work.join(example.path.drop_prefix("examples/").drop_suffix(".roc"))
-		Run.call!(compiler, ["check", example.path].concat(dep), cwd)?
-		Run.call!(compiler, ["build", example.path, "--opt=dev", "--output=${executable.display()}"].concat(dep), cwd)?
+		Run.consumer!(["check", example.path].concat(dep), { compiler, cwd })?
+		Run.consumer!(["build", example.path, "--opt=dev", "--output=${executable.display()}"].concat(dep), { compiler, cwd })?
+		var $cases = []
 		for case in example.cases {
 			output = Run.command(executable.display(), case.args, cwd.join("examples"))
 				.stdin(Bytes(case.stdin.to_utf8())).run!()?
-			if output.status != Exited(case.exit_code) or output.stdout_bytes != case.stdout.to_utf8() or output.stderr_bytes != case.stderr.to_utf8() {
+			if update {
+				code = match output.status {
+					Exited(exit_code) => exit_code
+					Signaled(signal) => return Err(ExampleSignaled(example.path, signal))
+				}
+				$cases = $cases.append({
+					..case,
+					stdout: Str.from_utf8(output.stdout_bytes)?,
+					stderr: Str.from_utf8(output.stderr_bytes)?,
+					exit_code: code,
+				})
+			} else if output.status != Exited(case.exit_code) or output.stdout_bytes != case.stdout.to_utf8() or output.stderr_bytes != case.stderr.to_utf8() {
 				Stdout.line!("FAIL ${example.path} [${case.name}]: ${Str.inspect(output)}")?
 				$failed = $failed.append("${example.path} [${case.name}]")
 			} else {
 				Stdout.line!("PASS ${example.path} [${case.name}]")?
 			}
 		}
+		if update {
+			$recorded = $recorded.append({ ..example, cases: $cases })
+		}
+	}
+	if update {
+		json = Json.to_str({ ..suite, apps: $recorded })
+		if json == Json.to_str(suite) {
+			return Stdout.line!("Unchanged tests/spec.json")
+		}
+		pretty = Run.command("python3", ["-I", "-m", "json.tool", "--indent", "2", "--no-ensure-ascii"], root)
+			.stdin(Bytes(json.to_utf8())).capture!()?
+		root.join("tests/spec.json").write_utf8!(pretty)?
 	}
 	if ($failed.is_empty()) Ok({}) else Err(ExampleOutputMismatch($failed))
 }

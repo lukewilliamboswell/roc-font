@@ -4,6 +4,8 @@ import font.Font
 import build.FontBuild
 
 Context := [].{
+	search_target = Model.explore_exact_target(search)
+
 	target : Target
 	target = {
 		machine = model(32)
@@ -129,10 +131,21 @@ model = |max_letters| {
 }
 
 # All 0–6 letter strings of the three letters, with each edit order.
+
+## Contextual substitutions exhaust the bounded histories and reach every goal.
 expect {
-	report = Model.explore(model(6), Model.Options.{ depth: 8, key: |state| state })
+	report = Model.explore(search.machine, { depth: search.depth, key: |state| state })
 	if (report.verdict, report.states, report.steps, report.depth, report.reached.len()) != (Holds(Exhausted), 2187, 2186, 7, 4) {
 		crash "${Model.explain(report)} ${Str.inspect(report.verdict)}"
 	}
 	True
+}
+
+search = Model.ExploreExactTarget.{
+	name: "gsub-context-positions-exhaustive",
+	machine: model(6),
+	depth: 8,
+	show_state: Str.inspect,
+	show_event: Str.inspect,
+	paired_target_name: "gsub-context-positions",
 }

@@ -1,3 +1,5 @@
+import star.Star
+import FontShape
 import build.FontBuild
 import font.Font
 import star.Fuzz
@@ -18,7 +20,9 @@ run! = |input| {
 	text = Str.from_utf8_lossy(input.take_first($marker).take_first(1024))
 	font_bytes = input.drop_first($marker + 1)
 	face = if font_bytes.is_empty() {
-		fixture({})
+		synthetic = fixture({})
+		check_syllables!(synthetic, text)
+		synthetic
 	} else {
 		match Font.from_bytes(font_bytes, Font.ReadOptions.{ strict: True }) {
 			Err(_) => return Fuzz.reject
@@ -37,24 +41,17 @@ run! = |input| {
 		plan = Font.plan(face, options)
 		run = Font.shape_planned(face, plan, text)
 		n = run.glyphs.len()
-		if n > (scalars * 64).max(16_384) or n != run.clusters.len() or n != run.flags.len() or n != run.advances.len() or n != run.offsets.len() {
-			crash "Hindi shaping exceeded its growth limit or lost parallel run entries"
-		}
-		var $previous = 0
-		for offset in run.clusters {
-			if offset < $previous or !scalar_start(bytes.get(offset) ?? 0x80) {
-				crash "Hindi shaping returned a cluster outside the ordered UTF-8 boundaries"
-			}
-			$previous = offset
-		}
-		if !run.flags.all(|flag| flag <= 3) or run != Font.shape(face, text, options) {
-			crash "Hindi flags were out of bounds or a direct run differed from the planned run"
+		FontShape.check_run!(run, { utf8: bytes, count: scalars, direction: LeftToRight })
+		if run != Font.shape(face, text, options) {
+			crash "Hindi direct run differed from the planned run"
 		}
 		checked = match Font.shape_checked(face, plan, text) {
+			Err(OverBudget({ budgets: [], .. })) => crash "Hindi shaping reported no exhausted bound"
 			Ok(result) => { run: result, budgets: [] }
 			Err(OverBudget(result)) => result
 		}
 		traced = match Font.shape_traced(face, plan, text) {
+			Err(OverBudget({ budgets: [], .. })) => crash "Hindi tracing reported no exhausted bound"
 			Ok(result) => { run: result.run, origins: result.origins, budgets: [] }
 			Err(OverBudget(result)) => result
 		}
@@ -67,6 +64,47 @@ run! = |input| {
 
 scalar_start : U8 -> Bool
 scalar_start = |byte| byte.bitwise_and(0xC0) != 0x80
+
+# Ra + halant forms glyph 6 after ka. The i matra moves before
+# ka, or before the dotted circle in an isolated broken syllable.
+# Danda separates broken syllables and has no glyph in this face.
+check_syllables! : Font, Str => {}
+check_syllables! = |face, sample| {
+	piece = if sample.starts_with("ि") {
+		{ text: "ि।", glyphs: [3, 5, 0], starts: [0, 0, 3] }
+	} else if sample.starts_with("र्कि") {
+		{ text: "र्कि", glyphs: [3, 1, 6], starts: [0, 0, 0] }
+	} else if sample.starts_with("कि") {
+		{ text: "कि", glyphs: [3, 1], starts: [0, 0] }
+	} else {
+		{ text: "र्क", glyphs: [1, 6], starts: [0, 0] }
+	}
+	plan = Font.plan(face, Font.ShapeOptions.{ script: "Deva", language: "hi" })
+	measure! = |copies| {
+		text = Str.repeat(piece.text, copies)
+		measured = Star.measure!("syllables", || Font.shape_planned(face, plan, text))
+		run = measured.value
+		# A dependent vowel extends the preceding danda's grapheme
+		# even though the shaper gives it a new dotted circle.
+		starts = FontBuild.counting(copies).join_map(
+			|i| piece.starts.map(
+				|start| {
+					offset = start + i * piece.text.count_utf8_bytes()
+					if (piece.text == "ि।" and start == 0 and i > 0) offset - 3 else offset
+				},
+			),
+		)
+		if run.glyphs != List.repeat(piece.glyphs, copies).join_map(|gs| gs) or run.clusters != starts {
+			crash "wrong glyphs or clusters for ${piece.text}: ${Str.inspect(run)}"
+		}
+		measured.stats
+	}
+	small = measure!(4)
+	large = measure!(32)
+	FontShape.check_cost!("Indic syllables", { small, large, growth: Eightfold(64) })
+	long = Str.repeat(piece.text, 32)
+	Star.expect_no_leaks!(|| Font.shape_planned(face, plan, long))
+}
 
 fixture : {} -> Font
 fixture = |_| {

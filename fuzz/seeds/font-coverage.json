@@ -1,6 +1,7 @@
 {
   "about": "Reviewed starting inputs for the font-coverage target. The first byte picks the formats: bit 0 coverage format 2, bit 1 single substitution format 2, bits 2 and 3 class definition format 2 for the first and second glyph, bits 4 and 5 a third class of each. Each further byte (up to 32) chooses a run of covered glyphs, kerning values and the text. The font is built from 2 and 16 copies of the runs.",
   "seeds": [
+    {"why": "Positive and negative class adjustments on adjacent pairs after substitution", "parts": [{"hex": "3f 03 00 81 fc 0f c0 09 42 99 06 30 8d"}]},
     {"why": "coverage format 1, delta substitution, class definitions format 1, two classes", "parts": [{"hex": "00 05 91 33 a7 10 ff 00 42 07 13 88 c4 5e 21 9a 6b"}]},
     {"why": "coverage format 2 (ranges)", "parts": [{"hex": "01 05 91 33 a7 10 ff 00 42 07 13 88 c4 5e 21 9a 6b"}]},
     {"why": "single substitution by list", "parts": [{"hex": "02 05 91 33 a7 10 ff 00 42 07 13 88 c4 5e 21 9a 6b"}]},
