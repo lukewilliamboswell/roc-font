@@ -1,30 +1,36 @@
-= Horizontal Arabic shaping
+[#horizontal-arabic-shaping]
+= Keep Arabic letters joined across style changes
 
-Use `Font.ShapeOptions.{ script: "Arab" }` for one logical run of text
-with `Font.shape` or
-`Font.shape_planned`. At style or font boundaries within a line, pass
-adjacent logical text with `Font.ArabicContext`. The five nearest scalars
-on each side can affect joining forms. Only the item contributes glyphs,
-clusters and positions. Leave the context empty at a true line edge.
+Shape modern horizontal Arabic in logical order with
+`Font.ShapeOptions.{ script: "Arab", language: "ar" }`. Direction
+defaults to right to left. Use a font with Arabic joining forms.
 
-Joining uses Unicode 18.0.0 joining types. Transparent marks preserve the
-connection between letters, U+200D ZERO WIDTH JOINER participates in
-joining, and U+200C ZERO WIDTH NON-JOINER interrupts it. The plan applies
-`ccmp` and `locl`, then `isol`, `fina`, `medi`, and `init` in order, then
-`rlig` and the remaining contextual and ligature features. Font-defined
-positioning subsequently attaches marks and cursive glyphs where the
-font provides those lookups.
+If a word changes style or font within a line, shape each part with
+its neighbours as context. In this excerpt, `item` is the part in the
+current style. `prefix` ends immediately before it and `suffix` starts
+immediately after it, in reading order.
 
-The reference is HarfBuzz 14.6.0 for modern horizontal Arabic and the
-pinned Noto Sans Arabic 2.013 face. The shaper omits legacy Arabic
-presentation-form fallback, `stch` elongation, Arabic mark reordering for
-modifier combining marks, and joining shapers for other scripts.
+[source,roc]
+----
+context = Font.ArabicContext.{ before: prefix, after: suffix }
+run = font.shape(item, Font.ShapeOptions.{
+    script: "Arab",
+    language: "ar",
+    arabic_context: context,
+})
+----
 
-The `Arabic` model checks glyph IDs, explicit clusters and unsafe break
-flags independently of positioning and ligature substitution. The API
-fixture checks staged features, joining controls and the growth budget.
-The cached reference cases compare real-font glyphs, byte clusters,
-advances, offsets and unsafe break flags.
+Only `item` contributes glyphs and clusters. The nearest five scalars
+on either side can affect joining forms. A ligature cannot span the
+boundary. Keep a word in one run when it needs a ligature across that
+point. Leave the corresponding side empty at a line edge.
 
-Regenerate the compact joining table with
-`python3 tools/ucd/generate_arabic.py` and verify it with `--check`.
+If a join is missing, check the source text. Transparent marks allow
+joining through them. U+200D ZERO WIDTH JOINER participates in joining
+and U+200C ZERO WIDTH NON-JOINER breaks it. If the forms look right
+but their strokes miss each other, check
+xref:cursive-positioning.adoc#cursive-positioning[cursive positioning].
+
+The shaper relies on the font for joining forms. It does not fall back
+to Arabic presentation forms or apply `stch` elongation or special
+reordering of Arabic modifier combining marks.

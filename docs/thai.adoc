@@ -1,32 +1,28 @@
-= Horizontal Thai shaping
+[#horizontal-thai-shaping]
+= Keep Thai vowels and tone marks together
 
-Pass an already selected Thai run with `Font.ShapeOptions.{ script: "Thai", language: "th" }`.
-The caller supplies the direction, script and language of each run and decides where to break lines.
+Pass the original text to `font.shape` with
+`Font.ShapeOptions.{ script: "Thai", language: "th" }`. Choose a modern
+OpenType Thai font with mark positioning. Leave SARA AM (U+0E33)
+intact so the shaper can place its mark relative to a preceding tone.
 
-In the Thai shaper, U+0E33 SARA AM becomes U+0E4D NIKHAHIT and U+0E32
-SARA AA before glyph substitution. The derived NIKHAHIT moves across
-consecutive Thai above-base marks. For example, U+0E14 U+0E4B U+0E33
-becomes U+0E14 U+0E4D U+0E4B U+0E32. An explicitly authored NIKHAHIT
-keeps its order relative to the neighbouring marks. The moved
-glyphs share the source cluster, and the grapheme cluster level also
-joins the preceding cluster. This phase produces at most two scalars
-per input scalar and preserves the supplied byte offsets as cluster
-labels. The positioning tables then select and stack the mark anchors.
-When a caller sets a smaller growth budget, further SARA AM characters
-stay intact and checked shaping reports `Growth` alongside the partial run.
+For example, the following three code points become four before the
+font selects glyphs.
 
-The shaper handles modern OpenType Thai. Marks without a base are shaped
-as supplied and remain zero width when the font or inferred glyph class
-identifies them as marks. The shaper leaves dotted-circle insertion
-to the caller. Thai mark placement relies on the font’s positioning
-tables. The shaper has no special rules for Lao or legacy Thai fonts
-that encode glyphs in the private use area.
+[cols="1,3",options="header"]
+|===
+|Stage |Code points in order
+|Input |U+0E14 U+0E4B U+0E33
+|After splitting SARA AM |U+0E14 U+0E4D U+0E4B U+0E32
+|===
 
-The short model derives glyph order and clusters independently with
-both cluster levels. Native growth checks exercise repeated source
-offsets, a long prefix of above-base marks and real Thai text at three
-sizes. The `thai.jsonc` conformance cases use HarfBuzz 14.6.0. The
-in-house `sara-am.tests` sample covers an above-base vowel, a tone mark,
-the upper edge of the above-base range and an explicitly authored
-NIKHAHIT. Noto Sans Thai Regular v2.002 supplies names and addresses
-with mark placement on the same pinned TrueType bytes.
+The derived NIKHAHIT (U+0E4D) moves before the tone mark (U+0E4B).
+An explicitly typed NIKHAHIT keeps its place. The default cluster
+setting groups the example into one source range. Use
+`Font.cluster_ranges` for selections even when the glyph count changes.
+
+For a misplaced stack, check
+xref:mark-attachment.adoc#mark-attachment-in-horizontal-shaping[mark attachment].
+For an isolated mark, supply a dotted circle yourself if you want a
+visible base. The Thai rules do not cover Lao or legacy fonts that
+store Thai forms in the private use area.

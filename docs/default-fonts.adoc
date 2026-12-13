@@ -1,132 +1,65 @@
 [#the-default-fonts]
-= The default fonts
-:toc: left
+= Choose a built-in font
 
-Choose a style by name. The ten built-in faces are static TrueType files
-that roc-font reads at compile time. Each has a matching byte constant
-for embedding the exact file you measured.
+Use the same face for measuring, shaping and embedding. In
+`examples/weights.roc`, “Hello, world!” advances 12111 font units in
+Inter Regular and 12595 in Inter Bold. Changing style can move a line
+break even when the size stays the same.
 
 [#built-in-styles]
-== Families and styles
+== Choose a family and style
 
 [cols="1,2,2",options="header"]
 |===
-|Family |Regular and Bold |Genuine italic styles
-|Inter 4.1 |`Font.sans`, `Font.sans_bold` |`Font.sans_italic`, `Font.sans_bold_italic`
-|Merriweather 4.009 |`Font.serif`, `Font.serif_bold` |`Font.serif_italic`, `Font.serif_bold_italic`
-|Fira Code 6.2 |`Font.mono`, `Font.mono_bold` |Unavailable
+|Family |Regular and Bold |Italic and Bold Italic
+
+|Inter
+|`Font.sans`, `Font.sans_bold`
+|`Font.sans_italic`, `Font.sans_bold_italic`
+
+|Merriweather
+|`Font.serif`, `Font.serif_bold`
+|`Font.serif_italic`, `Font.serif_bold_italic`
+
+|Fira Code
+|`Font.mono`, `Font.mono_bold`
+|Upright styles only
 |===
 
-Append `_bytes` to any face name for its exact file. `Font.sans_licence`,
-`Font.serif_licence` and `Font.mono_licence` apply to every style of that
-family. Regular is weight 400 and Bold is 700. Width and optical size
-are fixed. Use `Font.sans_bold` for Inter Bold. Calling `Font.at` on
-a static face leaves it unchanged.
-
-The faces total 7,070,508 bytes. With licences and Roc modules the bundle
-must remain below Roc's default 10 MiB uncompressed package limit. Each
-face and byte constant is independent; an application need only retain the
-ones it uses. The complete default set ships in the main package.
+Each face is a static TrueType font, ready to use. Calling `at` leaves
+it unchanged. For an intermediate weight, supply a
+xref:variable-fonts.adoc#variation-settings[variable font].
 
 [#built-in-coverage]
-== Coverage and limitations
+== Find missing text
 
-A character map describes available characters, not a guarantee of correct
-shaping for every language. `Font.code_points(face)` lists the full exact
-repertoire in increasing order. `Font.glyph` queries an individual code
-point. Coverage is per face, including italic faces:
+Check the exact style you plan to use. Styles in a family can map
+different characters. For one code point, try `font.glyph(0x2318)`.
+Inter and Fira Code map the Command symbol (U+2318). Merriweather
+returns `Err(Missing)`.
 
-[cols="2,1,1",options="header"]
-|===
-|Face |Mapped code points |U+2318
-|`Font.sans` |2852 |Present
-|`Font.sans_bold` |2852 |Present
-|`Font.sans_italic` |2816 |Present
-|`Font.sans_bold_italic` |2816 |Present
-|`Font.serif` |1423 |Absent
-|`Font.serif_bold` |1423 |Absent
-|`Font.serif_italic` |1422 |Absent
-|`Font.serif_bold_italic` |1422 |Absent
-|`Font.mono` |1586 |Present
-|`Font.mono_bold` |1586 |Present
-|===
+For a whole string, check the shaped glyphs. For example, the default
+sample in `examples/weights.roc` contains a missing symbol.
 
-Upright Merriweather has U+A69C/U+A69D, which its italic lacks; italic has
-U+03A0, which upright lacks. Inter italic also has a smaller repertoire
-than upright. Do not assume styles cover identical text.
+[source,roc]
+----
+text = "⌘K"
+run = Font.serif.shape(text, Font.ShapeOptions.{})
+needs_fallback = run.flags.any(Font.is_missing)
+----
 
-For example, Merriweather lacks U+2318 (⌘). If your text includes
-“⌘K”, Inter and Fira Code both map the symbol. Your application chooses
-whether to switch fonts.
-
-Check the shaped result before drawing or embedding text. Normalisation
-and substitutions can change which glyphs a run needs. Use
-`Font.shape_checked` to detect a shaping limit, then inspect `run.flags`
-with `Font.is_missing` and locate the affected text with
-`Font.cluster_ranges`. A mapped character alone tells you nothing about
-whether a font provides the required joining forms or mark positions.
+Find each flagged glyph's input with
+`Font.cluster_ranges(run, text.count_utf8_bytes())`. A glyph id of zero alone is ambiguous because a
+font can select it deliberately. Your application decides whether to
+reshape the affected text with another font.
 
 [#built-in-provenance]
-== Provenance and licences
+== Embed the matching file
 
-`tools/default-fonts/pins.json` records every file's size, SHA-256, upstream
-name/version, release commit, archive and member, and licence provenance.
-Inter comes from `extras/ttf/` in `Inter-4.1.zip`; Merriweather comes from
-`TTF/` in `Meriweather.Static.fonts.TTF.flavor.zip` in release 4.009; Fira
-Code comes from `ttf/` in `Fira_Code_v6.2.zip`. The spelling of the serif
-archive is upstream's. Merriweather italic reports Version 2.101 while
-upright reports Version 2.100; the release and exact digest identify them.
-
-All faces retain their SIL Open Font License 1.1 and copyright notices.
-Merriweather retains its Reserved Font Name because files are unchanged.
-Its static files also retain their Copyright 2024 metadata notice; the
-pinned upstream companion licence carries the Copyright 2020 notice.
-See https://openfontlicense.org/ofl-faq/[the official OFL FAQ] for the
-distinction between distributing font files and embedding in documents.
-
-----
-python3 tools/default-fonts/verify.py
-python3 tools/default-fonts/verify.py --fetch
-python3 tools/default-fonts/verify.py --install  # reproduce the pinned assets
-----
-
-The offline check uses only Python's standard library. Upstream verification
-streams each archive once to temporary storage, verifies its complete hash
-before comparing members, and removes downloads afterward. The serif
-archive is approximately 348 MB; ordinary consumers never download it.
-
-[#switching-to-static-faces]
-== Switching from variable defaults
-
-If you previously used the variable defaults, recheck line widths, glyph
-ids and metadata, even for Regular. The upstream static and variable
-builds can differ. `Font.axes` and `Font.instances` return empty lists
-for the static faces. To vary a weight continuously, load your own
-variable font and use `Font.at`.
-
-The original variable fonts remain in `tests/fonts/default-variable/` for
-conformance tests. The package bundle contains only the static faces.
-
-[#built-in-build-cost]
-== Native build cost
-
-Measured on arm64 macOS with nightly-2026-10-28-bad769b and basic-cli
-0.26.0, using the served bundle and native `--opt=speed`. Each app shapes
-text received as an argument; the baseline only counts input bytes. Cold
-and warm builds use the same per-app `ROC_CACHE_DIR`, initially empty.
-Concurrent validation was running, so elapsed figures describe this run
-and are not performance thresholds. RSS is the compiler process peak.
-
-[cols="1,1,1,1,1",options="header"]
-|===
-|Prepared faces used |Cold seconds |Warm seconds |Cold RSS (MiB) |Binary bytes
-|none |16.122 |0.518 |548 |2317056
-|one |50.555 |7.505 |759 |3084688
-|all |50.709 |7.749 |836 |8194176
-|===
-
-All three optimised binaries ran successfully at 100, 1000 and 10000 input
-characters. The one-face app uses Inter Regular. These apps do not reference
-byte constants: prepared faces retain their parsed data, and unused faces
-do not enter the application binary. The library allocation ratchet is
-checked separately by the benchmark suite.
+Append `_bytes` to the face name. For example, pair
+`Font.serif_italic` with `Font.serif_italic_bytes`. When redistributing
+font files, include the family's SIL Open Font License 1.1 text from
+`Font.sans_licence`, `Font.serif_licence` or `Font.mono_licence`.
+See the
+https://github.com/lukewilliamboswell/roc-font/blob/main/THIRD_PARTY_LICENSES.md[font sources and copyright notices]
+and the https://openfontlicense.org/ofl-faq/[OFL FAQ on embedding].

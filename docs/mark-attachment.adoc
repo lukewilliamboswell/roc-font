@@ -1,44 +1,35 @@
-= Mark attachment in horizontal shaping
+[#mark-attachment-in-horizontal-shaping]
+= Check combining mark placement
 
-`Font.shape` and `Font.shape_planned` apply GPOS mark-to-base (4),
-mark-to-ligature (5) and mark-to-mark (6) format 1 lookups. GPOS
-extension positioning (9) can wrap each of these types. The font's
-selected script, language and features decide which lookups run.
-A null target anchor lets the same lookup try its next subtable.
+A vowel or accent can have zero advance and still need drawing.
+Apply its offset at the current pen position, even when another glyph
+shares its cluster. Keep the base and its marks in the same run so the
+font can position them together.
 
-The mark coverage selects a mark record and attachment class. The
-target coverage selects the base, ligature or mark row. A mark skipped
-during ligature substitution retains its original component when that
-ligature is the target. A mark without matching ligature provenance
-uses the last component. Mark-to-mark checks that the two marks belong
-to the same base or component, with the OpenType glyph properties for
-ligated marks and the lookup's GDEF filtering applied.
+To isolate a misplaced mark, shape the same run again with one feature
+disabled in `Font.ShapeOptions`. Compare `run.offsets` at the affected
+cluster.
 
-Anchor formats 1 and 2 use their stored design coordinates. A format 2
-point index is intended for grid fitting. The font-unit API uses no
-fitted contour. A format 3 variation index changes the coordinates at
-the selected location. Pixel-size device corrections have no effect
-in the font-unit API. Reading checks coverage, count, class, anchor and
-device references before shaping. Broken GPOS structure is a
-`BadTable` error in both read modes. In a variable font, invalid
-variation indices follow the variation-data policy in
-`Font.ReadOptions`.
+[cols="2,3",options="header"]
+|===
+|Symptom |Comparison
 
-Mark attachment replaces the mark's offsets at its lookup. The
-vertical offset includes the target's vertical position at that step.
-The horizontal offset is resolved from the final advances and the
-target's final horizontal offset before the run is put in visual
-order. Attachment links have the signed 16-bit distance limit used
-by HarfBuzz. Each lookup flags overlapping unsplittable spans together
-so a long stack of marks can share one base with linear work.
+|A mark misses a letter or a component of a ligature
+|Use `features: [Font.Feature.{ tag: "mark", value: 0 }]` to check
+attachment to the base or ligature.
 
-The public checkpoint uses David Libre Regular with script `Hebr`,
-language `he` and right-to-left direction. Hebrew vowels show `mark`
-placement and a pair of combining accents shows `mkmk` placement in
-the same run. The mark-to-ligature checkpoint uses separate first and
-last component anchors. The bounded model adds a missing class anchor,
-a filtered intervening mark and repeated stacking in both directions.
-The focused native fuzz targets check parser diagnostics and positioning
-independently.
+|Two marks overlap
+|Use `features: [Font.Feature.{ tag: "mkmk", value: 0 }]` to check
+attachment of one mark to another.
+|===
 
-See the https://learn.microsoft.com/en-us/typography/opentype/spec/gpos[OpenType GPOS specification].
+For example, in David Libre Regular with `script: "Hebr"` and
+`language: "he"`, disabling `mark` changes Hebrew vowel offsets.
+Disabling `mkmk` changes the placement of a second accent stacked on
+the first. The advances stay the same in both comparisons.
+
+If neither comparison changes the positions, check the script,
+language and font. A font can map every character and still lack
+matching attachment points for this sequence. For a
+xref:variable-fonts.adoc#variation-support[variable font], also check
+that you shaped at the location you draw.

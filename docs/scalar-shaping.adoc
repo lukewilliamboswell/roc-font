@@ -1,67 +1,55 @@
 [#shape-a-run-with-paragraph-offsets]
 = Shape a run with paragraph offsets
 
-Use `Font.shape_scalars_checked` after choosing the font, script, language,
-direction and features for one run. Keep the paragraph text and analysis
-with the caller. Pass the run's code points in logical order with
-nondecreasing `U64` starts, typically absolute UTF-8 byte offsets into the
-paragraph. Several scalars may share a start. Shaping can merge starts
-when, for example, two glyphs form a ligature. Supply any ranged feature
-settings in the same coordinates as the starts.
+Use `font.shape_scalars_checked` when your paragraph analysis already
+gives you code points and their positions. You can map glyphs directly
+to the original paragraph, even after reordering or ligature formation.
 
-Pass the original code points even if paragraph analysis identifies
-characters to mirror. The right-to-left shape plan applies mirroring.
-Use the plan's direction for shaping and your paragraph and line analysis
-to place the resulting runs.
+Choose a font, script, language and direction for one run. Supply the
+original Unicode scalars in logical order. A right-to-left plan mirrors
+brackets for you. Give each scalar a nondecreasing `U64` start, usually
+a UTF-8 byte offset. Equal starts group scalars into one cluster.
+Use the same coordinates for feature ranges.
 
-This paragraph has an ASCII prefix `abc `, three Hebrew letters and the
-ASCII suffix ` tail`. The Hebrew run starts at byte 4 and ends
-just before byte 10. The glyphs come back in visual order. Their ranges
-still address the original paragraph.
+== Pass the end of the run
+
+Suppose three Hebrew letters follow the ASCII prefix `abc ` and precede
+` tail`. The letters occupy bytes `4 ..< 10`. This excerpt assumes a
+Hebrew font and a function that propagates shaping errors.
 
 [source,roc]
 ----
-plan = font.plan(Font.ShapeOptions.{ script: "Hebr" })
+plan = font.plan(Font.ShapeOptions.{ script: "Hebr", language: "he" })
 input = [
-	{ scalar: 0x05D0, offset: 4 },
-	{ scalar: 0x05D1, offset: 6 },
-	{ scalar: 0x05D2, offset: 8 },
+    { scalar: 0x05D0, offset: 4 },
+    { scalar: 0x05D1, offset: 6 },
+    { scalar: 0x05D2, offset: 8 },
 ]
 run = font.shape_scalars_checked(plan, input)?
 ranges = Font.cluster_ranges(run, 10)
 ----
 
-Pass the absolute exclusive end of the run to `Font.cluster_ranges`,
-including for right-to-left output. To slice a run-local byte buffer,
-subtract the run's absolute start from each returned endpoint. The
-exclusive end must be representable and greater than the last start for
-the last range to contain bytes.
+With one glyph per letter, the ranges in visual order are `8 ..< 10`,
+`6 ..< 8` and `4 ..< 6`. Passing the run length (6) instead of its
+exclusive end (10) would leave two empty ranges. To slice a buffer
+holding only the run, subtract 4 from each returned endpoint.
 
-Empty input succeeds. A surrogate, a value above U+10FFFF, or a decreasing
-start produces `InvalidInput` with the first offending zero-based list
-index. The scalar is checked first when both fields of an entry are
-invalid. U+FFFD is a valid scalar and can represent an earlier decoding
-error according to the caller's policy. A well-formed run can produce
-missing glyphs or spans unsafe to break. Read those flags with
-`Font.is_missing` and `Font.is_unsafe_to_break`.
+== Handle incomplete or invalid input
 
-`OverBudget` carries the partial run and the bounds that stopped
-substitution. Call `Font.shape_scalars_traced` when you need an aligned
-substitution origin for each glyph. Its complete and partial results
-both carry origins.
+* `InvalidInput` gives the first offending zero-based index. Check for
+  a surrogate, a scalar above U+10FFFF or a decreasing offset.
+* `OverBudget` includes the partial run and the bounds reached.
+  For strings, use `font.shape_checked(plan, text)` to get the same
+  budget information.
+* Even a complete run can contain missing glyphs. Check `Font.is_missing`
+  on each flag. If `Font.is_unsafe_to_break` is set at a cluster where
+  you choose to break, reshape both sides.
 
 [#unicode-data-versions]
-== Unicode data versions
+== Compare paragraph and shaping results
 
-roc-font's shaping properties use UCD 18.0.0, the data embedded by
-HarfBuzz 14.6.0. These include combining classes, canonical normalisation,
-mirroring and mark and ignorable properties. A caller using
-roc-lang/unicode 4.3.3 for paragraph analysis uses Unicode 17.0.0 data
-there. Pin both versions for reproducible output and account for the
-difference when admitting characters or sequences whose behaviour changed.
-The shaping functions consume the caller's chosen run settings and
-source offsets.
-
-https://github.com/lukewilliamboswell/roc-font/blob/0.1.2/package/ShaperUnicode.roc[Shaping property provenance]
-· https://github.com/roc-lang/unicode/releases/tag/4.3.3[Paragraph-analysis package]
-· https://harfbuzz.github.io/working-with-harfbuzz-clusters.html[HarfBuzz cluster conventions]
+If you see differences for newly assigned characters, check the
+Unicode version of your paragraph library. roc-font uses Unicode
+18.0.0 for shaping properties including normalisation, mark classes
+and mirroring. Your paragraph library supplies the run boundaries
+and directions independently.
