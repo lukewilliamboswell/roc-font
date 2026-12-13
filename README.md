@@ -6,8 +6,8 @@ chooses fonts, wraps lines and draws the glyphs.
 
 ## Measure text
 
-Use [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0) and copy the program below into
-`measure.roc`, replace `{package-url}` with the bundle URL from the
+Install [Roc 0.1.0](https://github.com/roc-lang/roc/releases/tag/0.1.0) and copy
+the program below into `measure.roc`. Replace `{package-url}` with the bundle URL from the
 [release notes](https://github.com/lukewilliamboswell/roc-font/releases/latest)
 and run `roc measure.roc`. It measures text in Inter Regular at 16 px.
 

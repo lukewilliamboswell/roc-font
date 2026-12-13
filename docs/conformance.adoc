@@ -130,9 +130,10 @@ and feature ranges count code points. For imported cases, the harness
 supplies HarfBuzz's inferred script and direction if omitted. Local cases
 exercise the package defaults.
 
-Use `output` to request `no-clusters`, `no-positions`, `no-advances` or
-`ned`. Vertical directions, font sizes other than the units per em and
-removal of default ignorables when present are unsupported by the driver.
+Set `"output": ["show-flags"]` to mark glyphs unsafe to break with
+`#1`. To omit fields, choose `no-clusters`, `no-positions`, `no-advances`
+or `ned` (omit clusters and advances). The driver supports horizontal
+text at the font's units per em. It cannot remove default ignorables.
 
 === Result notation
 
