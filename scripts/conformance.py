@@ -80,7 +80,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import flight
-import roc_consumer  # noqa: E402
 from _common import (  # noqa: E402
     CASES_DIR,
     DRIVER_DIR,
@@ -137,12 +136,10 @@ def build_driver(roc: str, force: bool, dep: list[str]) -> int:
     print("+ " + " ".join(command), flush=True)
     completed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
     output = completed.stdout + completed.stderr
-    if not DRIVER_BIN.exists() or not roc_consumer.successful("build", completed.returncode, output):
+    if not DRIVER_BIN.exists() or completed.returncode != 0:
         print(output)
         print("building the driver failed", file=sys.stderr)
         return completed.returncode or 1
-    if completed.returncode != 0:
-        print(output, file=sys.stderr)
     DRIVER_PACKAGE.write_text(package, encoding="utf-8")
     return 0
 

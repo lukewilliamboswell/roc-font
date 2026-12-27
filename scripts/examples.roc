@@ -1,6 +1,6 @@
 #!/usr/bin/env roc-stable
 app [main!] {
-	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
 	roc: "0.1.0",
 }
 
@@ -84,8 +84,8 @@ main! = |native_args| {
 			return Err(DuplicateExampleCase(example.path))
 		}
 		executable = work.join(example.path.drop_prefix("examples/").drop_suffix(".roc"))
-		Run.consumer!(["check", example.path].concat(dep), { compiler, cwd })?
-		Run.consumer!(["build", example.path, "--opt=dev", "--output=${executable.display()}"].concat(dep), { compiler, cwd })?
+		Run.call!(compiler, ["check", example.path].concat(dep), cwd)?
+		Run.call!(compiler, ["build", example.path, "--opt=dev", "--output=${executable.display()}"].concat(dep), cwd)?
 		var $cases = []
 		for case in example.cases {
 			output = Run.command(executable.display(), case.args, cwd.join("examples"))

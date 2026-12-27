@@ -1,6 +1,6 @@
 #!/usr/bin/env roc-stable
 app [main!] {
-	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
 	roc: "0.1.0",
 }
 
@@ -46,7 +46,7 @@ main! = |native_args| {
 		if dep.is_empty() {
 			return Err(CheckFailed("flight phase requires a bundle URL"))
 		}
-		control = Run.command("python3", Run.consumer_args(compiler, ["check", "tests/api/main.roc"]), consumer).run!()?
+		control = Run.command(compiler, ["check", "tests/api/main.roc"], consumer).run!()?
 		if control.status == Exited(0) {
 			return Err(CheckFailed("sentinel package compiled: consumers are not isolated"))
 		}
@@ -105,7 +105,7 @@ step! = |name, ctx| {
 		"check" => {
 			Run.call!(compiler, ["check", "package/main.roc"], root)?
 			for path in consumer_apps!(consumer)? {
-				Run.consumer!(["check", path].concat(dep), { compiler, cwd: consumer })?
+				Run.call!(compiler, ["check", path].concat(dep), consumer)?
 			}
 			Ok({})
 		}
@@ -116,7 +116,7 @@ step! = |name, ctx| {
 			check_release_notes!({ root, work })?
 			Run.call!(compiler, ["test", "--opt=dev", "package/main.roc"].concat(cache), root)?
 			for module_path in ["tests/api/main.roc", "tools/driver/Case.roc", "fuzz/spec/main.roc"] {
-				Run.consumer!(["test", "--opt=dev", module_path].concat(cache).concat(dep), { compiler, cwd: consumer })?
+				Run.call!(compiler, ["test", "--opt=dev", module_path].concat(cache).concat(dep), consumer)?
 			}
 			Ok({})
 		}

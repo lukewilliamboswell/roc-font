@@ -56,7 +56,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flight
-import roc_consumer  # noqa: E402
 from run_fuzz import ROC_STAR_RELEASE  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -472,9 +471,6 @@ class Builder:
             self.skipped[name] = f"could not run {command[0]}: {error}"
             return False
         (self.out / "logs" / f"build-{name}.log").write_text(result.stdout + result.stderr)
-        if name == "roc" and result.returncode and roc_consumer.successful("build", result.returncode, result.stdout + result.stderr):
-            self.log(result.stdout + result.stderr)
-            return True
         if result.returncode:
             self.skipped[name] = f"build failed: {(result.stdout + result.stderr)[-2000:]}"
         return result.returncode == 0

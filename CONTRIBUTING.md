@@ -79,15 +79,13 @@ command against a served bundle:
 
 ```sh
 python3 -I scripts/flight.py -- sh -c \
-  'python3 scripts/roc_consumer.py roc test --opt=dev --replace-dep ./package/main.roc "$ROC_FONT_BUNDLE_URL" tests/api/main.roc'
+  'roc test --opt=dev --replace-dep ./package/main.roc "$ROC_FONT_BUNDLE_URL" tests/api/main.roc'
 ```
 
 `blueprint run check -- --bundle FILE` serves a given
 bundle instead. The release workflow uses this option to test the exact
-asset it publishes. Consumer commands use `scripts/roc_consumer.py` to keep
-basic-cli 0.28.1's `Path.roc` warning visible. The adapter accepts only that
-single known warning on an otherwise successful consumer check, build or
-test. Package and script checks use their compilers directly.
+asset it publishes. Consumer checks fail on compiler warnings, just like
+the published examples check.
 
 Use these Blueprint tasks for individual checks.
 
