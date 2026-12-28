@@ -315,10 +315,10 @@ Face := {
 				# Variation problems drop every variation table as one unit.
 				keep_variations = $var_problems.is_empty()
 				$optional = $optional.concat(variations.avar_problems).concat($var_problems)
-				$required = Face.unique($required)
-				$optional = Face.unique($optional).drop_if(|p| $required.contains(p))
-				problems = $required.concat($optional)
-				if !$required.is_empty() or (options.strict and !problems.is_empty()) {
+				required = Face.unique($required)
+				$optional = Face.unique($optional).drop_if(|p| required.contains(p))
+				problems = required.concat($optional)
+				if !required.is_empty() or (options.strict and !problems.is_empty()) {
 					Err(problems)
 				} else {
 					match (advances, boxes, cmap) {
