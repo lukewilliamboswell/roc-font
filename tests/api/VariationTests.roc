@@ -98,7 +98,8 @@ pairs_at = |font, axes| {
 			$rows = $rows.append([change(0), offset(0).x, offset(0).y, change(1), offset(1).x, offset(1).y])
 		}
 	}
-	(Font.coordinates(moved).map(|c| c.value), [0, 1, 2, 3, 4, 5].map(|k| $rows.map(|r| r.get(k) ?? 0)))
+	rows = $rows
+	(Font.coordinates(moved).map(|c| c.value), [0, 1, 2, 3, 4, 5].map(|k| rows.map(|r| r.get(k) ?? 0)))
 }
 
 expect pairs_at(kern_var, []) == (

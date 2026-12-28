@@ -98,8 +98,9 @@ dropped_tags = |problems| {
 			_ => {}
 		}
 	}
+	tags = $tags
 	# `known` is in the oracle's order.
-	known.keep_if(|t| $tags.contains(t))
+	known.keep_if(|t| tags.contains(t))
 }
 
 run : FontState, Case.Request -> Str

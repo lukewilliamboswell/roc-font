@@ -144,8 +144,9 @@ expected = |config, recipes| {
 			NonJoiner => [(3, 0, 0), halant, (7, 6, 1), (1, 9, 0)]
 			Broken => if (config.circle) [(5, 0, 0), (6, 0, 0)] else [(5, 0, 0)]
 		}
-		$rows = $rows.concat(rows.map(|(glyph, cluster, flag)| (glyph, $offset + cluster, flag)))
-		$offset = $offset + source(recipe).to_utf8().len()
+		offset = $offset
+		$rows = $rows.concat(rows.map(|(glyph, cluster, flag)| (glyph, offset + cluster, flag)))
+		$offset = offset + source(recipe).to_utf8().len()
 		$follows_letter_or_mark = !(config.circle and recipe == Broken)
 	}
 	$rows
