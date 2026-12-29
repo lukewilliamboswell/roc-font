@@ -12,14 +12,16 @@ to run for each kind of change.
 ## What you need
 
 Put the latest [Roc nightly](https://github.com/roc-lang/nightlies/releases)
-first on `PATH`. Install [Blueprint 0.15.0](https://github.com/lukewilliamboswell/roc-blueprint/releases/tag/0.15.0),
+first on `PATH`. Install [Blueprint 0.16.0](https://github.com/lukewilliamboswell/roc-blueprint/releases/tag/0.16.0),
 Python 3.10 or later, Git and the usual Unix archive tools (`tar`, `zip`,
 `unzip`). Bundle inspection needs `zstd` with Python versions before 3.14.
 Blueprint runs without Nix on x86-64 Linux, ARM64 Linux and Apple Silicon macOS.
 
 Blueprint supplies Roc 0.1.0 as `roc-stable` for the scripts. The package
-and its consumers use the nightly on `PATH`. Leave `ROC` unset when running
-Blueprint. To format automation, run `blueprint run format-scripts`.
+and its examples, API tests and conformance driver use the nightly on
+`PATH`. Leave `ROC` and `ROC_FOR_STAR` unset when running Blueprint.
+The fuzz targets, specs and allocation benchmarks also use Roc 0.1.0
+through `roc-stable`. To format automation, run `blueprint run format-scripts`.
 Use bare `roc fmt` for package and consumer files.
 
 The recipes in [Blueprint.roc](Blueprint.roc) pin the script compiler,

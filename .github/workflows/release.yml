@@ -55,7 +55,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@c554614bc0fe370558c10845ba94e9ef355fe11e
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
         with:
           cache: 'true'
           cache-workload: release-build
@@ -114,7 +114,11 @@ jobs:
           fi
           bundle="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$previous" \
             --jq '[.assets[] | select(.name | endswith(".tar.zst"))] | if length == 1 then .[0].browser_download_url else error("expected one bundle") end')"
-          if [ "$DRY_RUN" = true ] && [ "$previous" = "$VERSION" ]; then
+          # Newer nightlies reject the closure in 0.3.1 before comparing APIs.
+          # Use Blueprint's locked Roc 0.1.0 only for this release boundary.
+          if [ "$previous" = 0.3.1 ] && [ "${VERSION%-rc*}" = 0.3.2 ]; then
+            blueprint run compare-previous -- --old "$bundle" --expect 0.3.2 package/main.roc
+          elif [ "$DRY_RUN" = true ] && [ "$previous" = "$VERSION" ]; then
             roc bump --old "$bundle" package/main.roc
           else
             # roc bump accepts X.Y.Z. A candidate must satisfy its final version's bump.
@@ -213,7 +217,7 @@ jobs:
         with:
           nightly-tag: ${{ needs.build.outputs.nightly }}
 
-      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@c554614bc0fe370558c10845ba94e9ef355fe11e
+      - uses: lukewilliamboswell/roc-automation/actions/setup-blueprint@5972e4b0211283afbe4dc159477dc81e0975ac76
         with:
           cache: 'true'
           cache-workload: release-test
@@ -275,6 +279,7 @@ jobs:
       - name: Test the candidate bundle and examples on stable Roc ${{ steps.stable.outputs.tag }}
         env:
           STABLE_TAG: ${{ steps.stable.outputs.tag }}
+          ROC_FOR_STAR: roc
         run: |
           set -euo pipefail
           test "$(roc version)" = "Roc compiler version $STABLE_TAG"

@@ -160,18 +160,19 @@ Case :: {}.{
 					}
 				} else {
 					# The location flags; each is refused after `instance`.
+					v = $v
 					parsed = if $has_instance {
 						Err({})
 					} else if flag.starts_with("weight=") {
-						Case.weight(flag.drop_prefix("weight=")).map_ok(|w| { ..$v, weight: w })
+						Case.weight(flag.drop_prefix("weight=")).map_ok(|w| { ..v, weight: w })
 					} else if flag.starts_with("width=") {
-						Case.width_flag(flag.drop_prefix("width=")).map_ok(|w| { ..$v, width: w })
+						Case.width_flag(flag.drop_prefix("width=")).map_ok(|w| { ..v, width: w })
 					} else if flag.starts_with("optical-size=") {
 						text = flag.drop_prefix("optical-size=")
-						if (text == "FontDefault") Ok({ ..$v, optical_size: FontDefault }) else Case.dec(text).map_ok(|d| { ..$v, optical_size: Size(d) })
+						if (text == "FontDefault") Ok({ ..v, optical_size: FontDefault }) else Case.dec(text).map_ok(|d| { ..v, optical_size: Size(d) })
 					} else if flag.starts_with("axis=") {
 						match flag.drop_prefix("axis=").split_first(":") {
-							Ok({ before, after }) if !before.is_empty() => Case.dec(after).map_ok(|d| { ..$v, axes: $v.axes.append({ tag: before, value: d }) })
+							Ok({ before, after }) if !before.is_empty() => Case.dec(after).map_ok(|d| { ..v, axes: v.axes.append({ tag: before, value: d }) })
 							_ => Err({})
 						}
 					} else {

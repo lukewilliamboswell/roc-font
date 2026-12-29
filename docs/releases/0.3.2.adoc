@@ -1,0 +1,24 @@
+= roc-font 0.3.2
+
+Use this patch to build with Roc 0.1.0 and nightlies that reject closures
+over mutable variables. Font reading now uses a fixed list of required
+problems when filtering duplicate reports. The public API, reported
+problems and shaping behaviour are unchanged from 0.3.1.
+
+Update the font URL in your app header. No other code changes are needed.
+
+== Use this release
+
+[source,roc]
+----
+app [main!] {
+	cli: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
+	font: "{package-url}",
+}
+
+import font.Font
+----
+
+The release includes the package bundle, examples, API reference and PDF
+manual. The Compilers section records the nightly used to build and test
+them.

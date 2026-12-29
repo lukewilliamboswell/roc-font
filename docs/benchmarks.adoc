@@ -8,7 +8,8 @@ location and querying the prepared font.
 
 == Run the benchmarks
 
-Put the latest Roc nightly on `PATH`. For generated fonts, use the
+Put Roc 0.1.0 on `PATH` for the Python commands below. The allocation
+and growth checks use roc-star. For generated fonts, use the
 xref:conformance.adoc#setting-up-the-oracles[pinned Python environment].
 From the checkout root, run the allocation check and save a timing report.
 

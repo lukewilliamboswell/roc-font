@@ -5,8 +5,7 @@ import cli.OsStr
 import cli.Path
 import cli.Stdout
 
-## Bounded native child processes. Product commands always use ROC or bare roc;
-## only this automation runs on roc-stable.
+## Bounded native child processes. ROC selects the package compiler.
 Run := [].{
 	compiler! : () => Str
 	compiler! = || Env.var_str!("ROC") ?? "roc"

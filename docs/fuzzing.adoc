@@ -9,7 +9,9 @@ can distinguish a correct answer from a plausible mistake.
 
 == Run the checks
 
-Use the latest Roc nightly on `PATH`. The runner serves the package bundle
+Blueprint uses Roc 0.1.0 for roc-star. For the Python commands below,
+put Roc 0.1.0 on `PATH` or set `ROC` to its executable.
+The runner serves the package bundle
 on loopback and replaces the app's local dependency with that URL. The
 test-only `FontBuild` package constructs bytes independently of the reader.
 
