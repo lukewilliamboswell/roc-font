@@ -167,7 +167,8 @@ expected = |config, letters| {
 			var $y = 0
 			var $at = i
 			for _ in edges {
-				step = edges.keep_if(|edge| if (config.last_root) edge.from == $at else edge.to == $at).first()
+				at = $at
+				step = edges.keep_if(|edge| if (config.last_root) edge.from == at else edge.to == at).first()
 				match step {
 					Ok(edge) => {
 						$y = $y + (if (config.last_root) edge.entry.y - edge.exit.y else edge.exit.y - edge.entry.y)

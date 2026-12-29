@@ -77,11 +77,14 @@ Context : { root : Path, work : Path, compiler : Str, consumer : Path, dep : Lis
 step! : Str, Context => Try({}, _)
 step! = |name, ctx| {
 	{ root, work, compiler, consumer, dep, options } = ctx
+	# Release CI repeats the suite on stable, including the spec tests.
+	star = Env.var_str!("ROC_FOR_STAR") ?? "roc-for-star"
 	cache = if (options.no_cache) ["--no-cache"] else []
 	match name {
 		"compiler" => {
 			Run.call!(compiler, ["version"], root)?
-			Run.call!("roc-stable", ["version"], root)
+			Run.call!("roc-stable", ["version"], root)?
+			Run.call!(star, ["version"], root)
 		}
 		"fmt" => {
 			Run.call!(
@@ -105,7 +108,7 @@ step! = |name, ctx| {
 		"check" => {
 			Run.call!(compiler, ["check", "package/main.roc"], root)?
 			for path in consumer_apps!(consumer)? {
-				Run.call!(compiler, ["check", path].concat(dep), consumer)?
+				Run.call!(if (uses_star(path)) star else compiler, ["check", path].concat(dep), consumer)?
 			}
 			Ok({})
 		}
@@ -116,15 +119,15 @@ step! = |name, ctx| {
 			check_release_notes!({ root, work })?
 			Run.call!(compiler, ["test", "--opt=dev", "package/main.roc"].concat(cache), root)?
 			for module_path in ["tests/api/main.roc", "tools/driver/Case.roc", "fuzz/spec/main.roc"] {
-				Run.call!(compiler, ["test", "--opt=dev", module_path].concat(cache).concat(dep), consumer)?
+				Run.call!(if (uses_star(module_path)) star else compiler, ["test", "--opt=dev", module_path].concat(cache).concat(dep), consumer)?
 			}
 			Ok({})
 		}
 		"fuzz-smoke" => {
 			# Keep spec evidence even if an ordinary fuzz target failed.
-			smoke = adapter!("run_fuzz.py", CheckOptions.smoke_args(options), ctx)
+			smoke = adapter!("run_fuzz.py", CheckOptions.smoke_args(options).concat(["--roc", star]), ctx)
 			spec_runs = if (options.fuzz_runs == "") [] else ["--runs=${options.fuzz_runs}"]
-			spec = adapter!("run_fuzz.py", ["spec-smoke"].concat(spec_runs), ctx)
+			spec = adapter!("run_fuzz.py", ["spec-smoke", "--roc", star].concat(spec_runs), ctx)
 			smoke?
 			spec
 		}
@@ -133,7 +136,7 @@ step! = |name, ctx| {
 			adapter!("conformance.py", [], ctx)?
 			Run.call!("python3", ["tests/fonts/math/verify.py"], consumer)
 		}
-		"bench" => adapter!("bench.py", if (options.smoke) ["--quick", "--langs", "roc", "--only", "inter", "--no-allocations", "--repetitions", "1", "--label", "smoke"] else ["--check", "--quick", "--growth"], ctx)
+		"bench" => adapter!("bench.py", if (options.smoke) ["--quick", "--langs", "roc", "--only", "inter", "--no-allocations", "--repetitions", "1", "--label", "smoke"] else ["--roc", star, "--check", "--quick", "--growth"], ctx)
 		"docs" => {
 			out = Run.fresh!(work.join("docs"))?
 			Run.call!(compiler, ["docs", "package/main.roc", "--output=${out.display()}"], root)?
@@ -166,6 +169,15 @@ adapter! : Str, List(Str), Context => Try({}, _)
 adapter! = |script, args, ctx| {
 	Run.call!("python3", ["scripts/${script}"].concat(args).concat(if (ctx.options.source) ["--source"] else []), ctx.consumer)
 }
+
+# Only consumers built on roc-star need the older compiler.
+uses_star : Str -> Bool
+uses_star = |path| path.starts_with("fuzz/") or path == "bench/roc/alloc.roc" or path == "bench/roc/workloads.roc"
+
+expect uses_star("fuzz/spec/main.roc")
+expect uses_star("bench/roc/alloc.roc")
+expect !uses_star("bench/roc/font.roc")
+expect !uses_star("tests/api/main.roc")
 
 consumer_apps! : Path => Try(List(Str), _)
 consumer_apps! = |directory| {

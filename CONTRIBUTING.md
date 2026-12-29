@@ -18,8 +18,12 @@ Python 3.10 or later, Git and the usual Unix archive tools (`tar`, `zip`,
 Blueprint runs without Nix on x86-64 Linux, ARM64 Linux and Apple Silicon macOS.
 
 Blueprint supplies Roc 0.1.0 as `roc-stable` for the scripts. The package
-and its consumers use the nightly on `PATH`. Leave `ROC` unset when running
-Blueprint. To format automation, run `blueprint run format-scripts`.
+and its examples, API tests and conformance driver use the nightly on
+`PATH`. Leave `ROC` and `ROC_FOR_STAR` unset when running Blueprint.
+The fuzz targets, specs and allocation benchmarks use `roc-for-star`
+(nightly 2026-12-26). Later nightlies reject mutable variable captures
+in roc-star 0.10.0 and rocsat 0.0.2. Release CI also runs the spec tests
+with the stable compiler. To format automation, run `blueprint run format-scripts`.
 Use bare `roc fmt` for package and consumer files.
 
 The recipes in [Blueprint.roc](Blueprint.roc) pin the script compiler,

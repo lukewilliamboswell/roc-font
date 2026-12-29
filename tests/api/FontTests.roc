@@ -1188,7 +1188,8 @@ inter_shaped = |case| {
 		$offsets = $offsets.append($at)
 		$at = $at + (if (cp < 0x80) 1 else if (cp < 0x800) 2 else if (cp < 0x10000) 3 else 4)
 	}
-	clusters = case.clusters.map(|c| $offsets.get(c) ?? 9999)
+	offsets = $offsets
+	clusters = case.clusters.map(|c| offsets.get(c) ?? 9999)
 	run.glyphs == case.glyphs and run.clusters == clusters and run.advances.map(|a| a.x) == case.advances and run.advances.all(|a| a.y == 0)
 }
 
