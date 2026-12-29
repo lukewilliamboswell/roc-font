@@ -23,8 +23,8 @@ Allocation counts come from bench/roc/alloc.roc built with `roc build --fuzz --o
 (roc-star's Star.measure!). They are deterministic for one compiler
 and input, and are compared exactly with bench/baseline.json: any increase or
 decrease fails until --update-baseline records it. The baseline records its
-compiler; nothing pins the compiler (work uses the latest nightly), so after a
-compiler change the ratchet says so and the baseline is re-recorded. Elapsed
+compiler and reports when a run uses a different one. Reproduce changes on
+unmodified code before updating the baseline. Elapsed
 time is compared only as a ratio against the other implementations measured
 in the same run.
 
@@ -481,7 +481,7 @@ class Builder:
             self.versions["roc_path"] = shutil.which(self.roc) or self.roc
             if "debug" in str(self.versions["roc"]):
                 self.log(f"warning: {self.versions['roc']} is a debug compiler build; "
-                         "set ROC to a release nightly for representative timings")
+                         "set ROC to a release build for representative timings")
         return str(self.versions["roc"])
 
     def roc_impls(self) -> list[Impl]:
@@ -812,10 +812,7 @@ def compiler_changed(baseline: dict, compiler: str) -> bool:
 
 
 def compiler_change_note(baseline: dict, compiler: str) -> str:
-    """Allocation counts are compiler-specific, and nothing pins the
-    compiler: CI and local work use the latest nightly. Differences measured
-    with another compiler than the baseline's are expected and say nothing
-    about this change on their own."""
+    """Flag compiler changes that can affect the allocation counts."""
     return (f"the baseline was recorded with {baseline['compiler']['version']}, this run used {compiler}. "
             "Allocation counts are compiler-specific, so differences are expected after a compiler change. "
             "Check that the same differences appear without your change (on the default branch), then "

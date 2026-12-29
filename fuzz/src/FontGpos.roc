@@ -40,6 +40,11 @@ test! = |bytes| {
 	Star.expect_no_leaks!(|| Font.shape_planned(small_font, small_plan.value, text))
 	Star.expect_no_leaks!(|| Font.shape_planned(large_font, large_plan.value, text))
 	FontShape.check_cost!("shape", { small: small_shape.stats, large: large_shape.stats, growth: Unused })
+	# Keep the expected glyphs live across both measurements. Freeing them
+	# during the first plan understates its additional peak memory.
+	if small_shape.value.glyphs.map(|g| g.to_u64()) != glyphs {
+		crash "planned kerning changed the glyphs"
+	}
 	if small_shape.value != large_shape.value {
 		crash "pairs the text does not use changed its run"
 	}

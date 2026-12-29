@@ -75,10 +75,10 @@ package:
 | Puppeteer 25.16.0 and the Chrome build it downloads | `tools/oracle/chrome/` (recording Chrome widths) | Apache-2.0; Chrome's own terms |
 | HarfBuzz, ttf-parser 0.25.1, rustybuzz 0.20.1, fontTools | `bench/compare/` (timing comparison) | Old MIT; MIT or Apache-2.0; MIT; MIT |
 | basic-cli 0.29.0 | examples, scripts, the conformance driver, API tests and benchmarks | UPL-1.0 |
-| roc-star 0.10.0 | fuzz targets, specifications, workloads and the allocation benchmark | MIT, with separate [native component notices](https://github.com/lukewilliamboswell/roc-star/blob/0.10.0/THIRD_PARTY_LICENSES.md) |
-| rocsat 0.0.2 | solver used by roc-star | [Apache-2.0](https://github.com/lukewilliamboswell/rocsat/blob/0.0.2/LICENSE) |
+| roc-star 0.12.0 | fuzz targets, specifications, workloads and the allocation benchmark | MIT, with separate [native component notices](https://github.com/lukewilliamboswell/roc-star/blob/0.12.0/THIRD_PARTY_LICENSES.md) |
+| rocsat 0.1.0 | solver used by roc-star | [Apache-2.0](https://github.com/lukewilliamboswell/rocsat/blob/0.1.0/LICENSE) |
 | Roc and roc-blueprint | package compiler and script environment | UPL-1.0 |
-| roc-automation tools-0.14.0 | roc-docs renders the manual, roc-policy checks pins and release-package renders notes and tests archived examples | UPL-1.0, with [third-party notices](https://github.com/lukewilliamboswell/roc-automation/blob/tools-0.14.0/THIRD_PARTY_LICENSES.md) |
+| roc-automation tools-0.15.0 | roc-docs renders the manual, roc-policy checks pins and release-package renders notes and tests archived examples | UPL-1.0, with [third-party notices](https://github.com/lukewilliamboswell/roc-automation/blob/tools-0.15.0/THIRD_PARTY_LICENSES.md) |
 
 The generated website includes ten Inter, Merriweather and Fira Code faces
 and their three complete SIL Open Font License notices in `_roc-docs/fonts/`.

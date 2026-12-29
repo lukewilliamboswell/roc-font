@@ -78,13 +78,12 @@ step! : Str, Context => Try({}, _)
 step! = |name, ctx| {
 	{ root, work, compiler, consumer, dep, options } = ctx
 	# Release CI repeats the suite on stable, including the spec tests.
-	star = Env.var_str!("ROC_FOR_STAR") ?? "roc-for-star"
+	star = Env.var_str!("ROC_FOR_STAR") ?? "roc-stable"
 	cache = if (options.no_cache) ["--no-cache"] else []
 	match name {
 		"compiler" => {
 			Run.call!(compiler, ["version"], root)?
-			Run.call!("roc-stable", ["version"], root)?
-			Run.call!(star, ["version"], root)
+			Run.call!("roc-stable", ["version"], root)
 		}
 		"fmt" => {
 			Run.call!(
